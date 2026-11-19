@@ -58,6 +58,7 @@ PDFium 官方只保证“并行处理多个文档”，不保证多线程共享�
 
 - `CanvasControl` 必须在 ScrollViewer 下层；ScrollViewer 透明背景 + 透明占位 Border 提供滚动与命中。
 - 文字发虚的两个来源（已修，勿回退）：瓦片比例若用 0.25 粗分桶，96 DPI 下 100% 缩放的 1.333 会被舍成 1.25，整页被放大 6.7%；并且 `ScrollViewer` 偏移常为小数（续读偏移如 706.5787），瓦片落在非整数物理像素上会被 D2D 双线性重采样。绘制前必须把瓦片原点 `Snap` 到物理像素网格。已用偏移 0/46.5 两张截图逐像素比对：对齐后 diff=0。
+- 滚轮缓动必须挂在滑动内容元素 `Spacer` 上并以 `handledEventsToo:false` 监听；挂在 `ScrollViewer` 或 UserControl 上时内置分步滚动已经发生，会和自定义缓动叠加成“过冲后回弹”。实测单格滚轮 4→132.5，约 220 ms 收敛，无过冲。
 - `TabView` 默认只按标签条高度布局，必须显式 `VerticalAlignment=Stretch`，否则文档区高度为 0（已踩）。
 - `TabViewItem` 需显式 `Horizontal/VerticalContentAlignment=Stretch`。
 - 不要在窗口未拿到 `XamlRoot` 时调用 `FocusManager.GetFocusedElement` 或 `ContentDialog.ShowAsync`：初始打开加密 PDF 时对话框会抛 E_INVALIDARG。`MainWindow.EnsureXamlRootAsync` 会等待布局完成后再弹框。

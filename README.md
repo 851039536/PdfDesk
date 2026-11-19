@@ -5,6 +5,7 @@ Windows 高性能 PDF 阅读器：.NET 10 + WinUI 3 + PDFium + Win2D。
 ## 特性（v1）
 
 - 连续滚动阅读，512² 分块渲染 + 字节计账 LRU（默认 128 MB/文档，可在设置切换 64/128/256）；单渲染线程，规避 PDFium 字体回退竞态
+- 滚轮带缓动的平滑滚动（约 200 ms 到位，不叠加系统分步滚动），Ctrl+滚轮锚点缩放不受影响
 - 缩放（适应宽度、整页、25%–400%、Ctrl+滚轮锚点缩放）、旋转、水平/垂直滚动
 - 多标签、拖放/文件对话框/命令行打开、单实例转发、最近文件菜单
 - 文本选择与复制（跨页选择输出按阅读顺序；Ctrl+C 或工具栏复制按钮）
@@ -38,6 +39,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/publish.ps1
 
 产物：`dist/PdfDesk-win-x64/Release/` 与 `dist/PdfDesk-win-x64-Release.zip`（约 101 MB）。
 WinUI 非打包发布可能漏掉编译后的 XAML（`.xbf`、`.pri`），`publish.ps1` 会从 Release 构建输出补齐；发布后必须用 `smoke.ps1 -ExePath <发布版 exe>` 验证。
+
+## 注册到 PDF 的“打开方式”
+
+发布包根目录自带 `register-file-association.bat`，双击即可；仓库内也可手动执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\register-file-association.ps1 -ExePath "D:\Apps\PdfDesk\PdfDesk.exe"
+```
+
+- 只写当前用户（HKCU）：ProgID、`Applications\PdfDesk.exe`、`.pdf\OpenWithProgids`、默认应用能力，不抢占默认程序。
+- 之后右键 PDF → 打开方式 → 选择其他应用 → PdfDesk → 勾选“始终使用”。
+- 加 `-Unregister` 可撤销；`-MakeDefault` 会顺带写入 HKCU 的 `.pdf` 默认值并打开默认应用设置（Windows 仍以用户在设置里的选择为准）。
+- 移动了 `PdfDesk.exe` 所在目录后需重新运行脚本。
 
 ## 验证工具
 

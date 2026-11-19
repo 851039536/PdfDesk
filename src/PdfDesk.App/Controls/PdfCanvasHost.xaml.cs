@@ -38,12 +38,15 @@ public sealed partial class PdfCanvasHost : UserControl
     private double? _pendingScrollOffset;
     private int _pendingPage = -1;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _restoreTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _wheelTimer;
+    private double _wheelTargetOffset;
+    private bool _wheelAnimating;
 
     public PdfCanvasHost()
     {
         InitializeComponent();
         App.Log("PdfCanvasHost ctor");
-        Scroller.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnScrollerWheel), handledEventsToo: true);
+        Spacer.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnScrollerWheel), handledEventsToo: false);
         Scroller.PointerPressed += OnPointerPressed;
         Scroller.PointerMoved += OnPointerMoved;
         Scroller.PointerReleased += OnPointerReleased;
@@ -134,6 +137,7 @@ public sealed partial class PdfCanvasHost : UserControl
             return false;
         }
 
+        StopWheelAnimation();
         Scroller.ChangeView(null, offset, null, disableAnimation: true);
         _pendingScrollOffset = null;
         _pendingPage = -1;
@@ -161,6 +165,7 @@ public sealed partial class PdfCanvasHost : UserControl
 
         pageIndex = Math.Clamp(pageIndex, 0, _viewModel.PageCount - 1);
         PageRect rect = _viewModel.Layout.GetPageRect(pageIndex);
+        StopWheelAnimation();
         Scroller.ChangeView(null, Math.Max(0, rect.Top - 8), null, disableAnimation: false);
         _viewModel.SetCurrentPage(pageIndex);
         RequestTiles();
@@ -252,6 +257,7 @@ public sealed partial class PdfCanvasHost : UserControl
             return;
         }
 
+        StopWheelAnimation();
         double oldZoom = _viewModel.Zoom;
         zoom = ZoomMath.Clamp(zoom);
         if (Math.Abs(zoom - oldZoom) < 0.0005)
@@ -622,19 +628,79 @@ public sealed partial class PdfCanvasHost : UserControl
             return;
         }
 
+        int delta = e.GetCurrentPoint(Scroller).Properties.MouseWheelDelta;
+        if (delta == 0)
+        {
+            return;
+        }
+
+        Diag($"wheel evt delta={delta} mods={e.KeyModifiers}");
+
         if ((e.KeyModifiers & VirtualKeyModifiers.Control) != 0)
         {
-            int delta = e.GetCurrentPoint(Scroller).Properties.MouseWheelDelta;
-            if (delta == 0)
-            {
-                return;
-            }
-
             double cursor = e.GetCurrentPoint(Canvas).Position.Y;
             double factor = delta > 0 ? 1.15 : 1 / 1.15;
             ApplyZoomAt(_viewModel.Zoom * factor, cursor);
             e.Handled = true;
+            return;
         }
+
+        if ((e.KeyModifiers & VirtualKeyModifiers.Shift) != 0)
+        {
+            // Keep the built-in horizontal wheel scrolling.
+            return;
+        }
+
+        double step = Math.Clamp(Canvas.ActualHeight * 0.14, 72, 140);
+        double from = _wheelAnimating ? _wheelTargetOffset : Scroller.VerticalOffset;
+        double max = Math.Max(0, Scroller.ScrollableHeight);
+        _wheelTargetOffset = Math.Clamp(from - delta / 120.0 * step, 0, max);
+        Diag($"wheel delta={delta} h={Canvas.ActualHeight:0} step={step:0.0} from={from:0.0} target={_wheelTargetOffset:0.0} max={max:0.0}");
+        StartWheelAnimation();
+        e.Handled = true;
+    }
+
+    private void StartWheelAnimation()
+    {
+        if (_wheelTimer is null)
+        {
+            _wheelTimer = DispatcherQueue.CreateTimer();
+            _wheelTimer.Interval = TimeSpan.FromMilliseconds(15);
+            _wheelTimer.Tick += (_, _) => TickWheelAnimation();
+        }
+
+        if (!_wheelAnimating)
+        {
+            _wheelAnimating = true;
+            _wheelTimer.Start();
+        }
+    }
+
+    private void TickWheelAnimation()
+    {
+        if (_viewModel is null || !_wheelAnimating)
+        {
+            StopWheelAnimation();
+            return;
+        }
+
+        double current = Scroller.VerticalOffset;
+        double remaining = _wheelTargetOffset - current;
+        if (Math.Abs(remaining) < 0.5)
+        {
+            Scroller.ChangeView(null, _wheelTargetOffset, null, disableAnimation: true);
+            StopWheelAnimation();
+            return;
+        }
+
+        Scroller.ChangeView(null, current + remaining * 0.35, null, disableAnimation: true);
+    }
+
+    private void StopWheelAnimation()
+    {
+        _wheelAnimating = false;
+        _wheelTimer?.Stop();
+        _wheelTargetOffset = Scroller.VerticalOffset;
     }
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)

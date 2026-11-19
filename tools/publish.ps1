@@ -29,6 +29,10 @@ foreach ($folder in @('Controls', 'Views')) {
 }
 Copy-Item (Join-Path $buildDir 'PdfDesk.pri') $output -Force
 
+# Optional helper: register PdfDesk in the PDF "Open with" list for the current user.
+Copy-Item (Join-Path $base 'tools\register-file-association.ps1') $output -Force
+Copy-Item (Join-Path $base 'tools\register-file-association.bat') $output -Force
+
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $output '*') -DestinationPath $zip -CompressionLevel Optimal
 Write-Output "published: $output"

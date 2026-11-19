@@ -21,6 +21,9 @@
 | 打开：拖放 | 真实 Explorer 拖拽 `sample-drop.pdf` 进入窗口，标签 1→2，日志 `drop received/open` | 已验证 |
 | 非嵌入中文 | SimSun + UniGB-UCS2-H 页面渲染（`window.png`），文本抽取正确 | 已验证 |
 | Ctrl+C 键盘复制 | 合成 Ctrl+C 被安全软件/系统拦截；Ctrl+Insert 与复制按钮已验证同一路径；已注册 Accelerator + KeyDown 兜底 | 已验证（Ctrl+Insert）/ 真机（Ctrl+C 键） |
+| 滚轮平滑滚动 | 诊断日志：单格 4→132.5，约 220 ms 收敛，无内置分步滚动叠加与回弹；Spacer 层拦截 | 已验证（合成输入） |
+| 文字清晰度 | 瓦片桶精度 1/1024；偏移 0 与 46.5 截图对齐后逐像素 diff=0（`ui-sharp-100.png`、`ui-sharp-fractional.png`） | 已验证 |
+| PDF“打开方式”注册 | HKCU 下 ProgID / Applications / OpenWithProgids / RegisteredApplications 写入正确，卸载可完整回滚 | 已验证（注册表）/ 真机（菜单中点选） |
 
 ## 性能与安全
 
