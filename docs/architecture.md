@@ -12,7 +12,7 @@
 
 1. `PageLayoutEngine` 根据页面显示尺寸、用户旋转、缩放计算每页 DIP 位置与总高度。
 2. `DocumentTabViewModel.UpdateViewport` 只对可见页（含上下各一页预取）生成 `TileKey`：
-   `(page, scaleBucket, rotationQuarter, tileX, tileY)`，比例按 0.25 分桶。
+   `(page, scaleBucket, rotationQuarter, tileX, tileY)`，比例按 1/1024 精度分桶（`ZoomMath.BucketUnitsPerScale`）。
 3. `RenderQueue` 按优先级出队（可见 0 > 可见页剩余 1 > 邻页 2 > 缩略图 3 > 预取 4）。
 4. 每个 worker 持有独立 `PdfDocument` 与 `TileRenderer`（页句柄 LRU 8）。
 5. 瓦片渲染：512×512 BGRA，白底，`FPDF_RenderPageBitmap(bitmap, page, -tileX*512, -tileY*512, fullW, fullH, userRotation, flags)`。
@@ -57,6 +57,7 @@ PDFium 官方只保证“并行处理多个文档”，不保证多线程共享�
 ## WinUI / Win2D 约束
 
 - `CanvasControl` 必须在 ScrollViewer 下层；ScrollViewer 透明背景 + 透明占位 Border 提供滚动与命中。
+- 文字发虚的两个来源（已修，勿回退）：瓦片比例若用 0.25 粗分桶，96 DPI 下 100% 缩放的 1.333 会被舍成 1.25，整页被放大 6.7%；并且 `ScrollViewer` 偏移常为小数（续读偏移如 706.5787），瓦片落在非整数物理像素上会被 D2D 双线性重采样。绘制前必须把瓦片原点 `Snap` 到物理像素网格。已用偏移 0/46.5 两张截图逐像素比对：对齐后 diff=0。
 - `TabView` 默认只按标签条高度布局，必须显式 `VerticalAlignment=Stretch`，否则文档区高度为 0（已踩）。
 - `TabViewItem` 需显式 `Horizontal/VerticalContentAlignment=Stretch`。
 - 不要在窗口未拿到 `XamlRoot` 时调用 `FocusManager.GetFocusedElement` 或 `ContentDialog.ShowAsync`：初始打开加密 PDF 时对话框会抛 E_INVALIDARG。`MainWindow.EnsureXamlRootAsync` 会等待布局完成后再弹框。

@@ -132,7 +132,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         }
 
         int bucket = GetScaleBucket(dpi);
-        double bucketScale = bucket / 4.0;
+        double bucketScale = ZoomMath.ScaleFromBucket(bucket);
         double units = Layout.UnitsPerPoint;
         double dipPerTile = 512.0 * units / bucketScale;
         if (dipPerTile <= 0)
@@ -212,8 +212,9 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         int bucket = ZoomMath.ScaleBucket(Zoom * dpi / 72.0);
         // Security/perf guard: never rasterize a page larger than 16000 px per side.
         const double maxRenderPixels = 16000.0;
-        int cap = (int)Math.Floor(maxRenderPixels * 4.0 / Math.Max(1.0, _maxPageDimensionPoints));
-        return Math.Clamp(bucket, 1, Math.Max(1, Math.Min(128, cap)));
+        int cap = (int)Math.Floor(
+            maxRenderPixels * ZoomMath.BucketUnitsPerScale / Math.Max(1.0, _maxPageDimensionPoints));
+        return Math.Clamp(bucket, 1, Math.Max(1, Math.Min(ZoomMath.MaxScaleBucket, cap)));
     }
 
     public void SetZoom(double zoom)

@@ -148,7 +148,7 @@ public sealed class PdfiumIntegrationTests
         Assert.Contains("Hello PdfDesk", textPage.GetText());
 
         using var renderer = new TileRenderer();
-        var request = new TileRequest(new TileKey(0, 4, 0, 0, 0), 0, 0, 1);
+        var request = new TileRequest(new TileKey(0, 1024, 0, 0, 0), 0, 0, 1);
         Assert.True(CountNonWhitePixels(renderer.Render(document, request)) > 50);
     }
 
@@ -213,8 +213,8 @@ public sealed class PdfiumIntegrationTests
         {
             using PdfDocument document = PdfDocument.Open(path);
             using var renderer = new TileRenderer();
-            // Scale bucket 1 = 0.25 px/pt -> 153 px wide for a 612 pt page.
-            var request = new TileRequest(new TileKey(0, 1, 0, 0, 0), 0, RenderPriority.Thumbnail, 1);
+            // Bucket 256 = 0.25 px/pt -> 153 px wide for a 612 pt page.
+            var request = new TileRequest(new TileKey(0, 256, 0, 0, 0), 0, RenderPriority.Thumbnail, 1);
 
             TilePixels? pixels = renderer.Render(document, request);
 
@@ -236,7 +236,7 @@ public sealed class PdfiumIntegrationTests
         {
             using PdfDocument document = PdfDocument.Open(path);
             using var renderer = new TileRenderer();
-            var request = new TileRequest(new TileKey(0, 4, 0, 0, 0), 0, RenderPriority.VisibleTile, 1);
+            var request = new TileRequest(new TileKey(0, 1024, 0, 0, 0), 0, RenderPriority.VisibleTile, 1);
 
             TilePixels? pixels = renderer.Render(document, request);
 
@@ -284,7 +284,7 @@ public sealed class PdfiumIntegrationTests
             for (int column = 0; column < 2; column++)
             {
                 int rotation = document.Pages[1].Rotation;
-                var request = new TileRequest(new TileKey(1, 4, rotation, column, 0), 0, RenderPriority.VisibleTile, 1);
+                var request = new TileRequest(new TileKey(1, 1024, rotation, column, 0), 0, RenderPriority.VisibleTile, 1);
                 TilePixels? pixels = renderer.Render(document, request);
                 Assert.NotNull(pixels);
                 Assert.InRange(pixels.Width, 1, 512);
@@ -309,8 +309,8 @@ public sealed class PdfiumIntegrationTests
             using var renderer = new TileRenderer();
             // At scale 1 a 792pt page is 792px tall, so row 1 holds content near
             // the bottom. Row 0 already contains the text; this verifies offsets.
-            var row0 = new TileRequest(new TileKey(0, 4, 0, 0, 0), 0, 0, 1);
-            var row1 = new TileRequest(new TileKey(0, 4, 0, 0, 1), 0, 0, 1);
+            var row0 = new TileRequest(new TileKey(0, 1024, 0, 0, 0), 0, 0, 1);
+            var row1 = new TileRequest(new TileKey(0, 1024, 0, 0, 1), 0, 0, 1);
 
             TilePixels? top = renderer.Render(document, row0);
             TilePixels? bottom = renderer.Render(document, row1);

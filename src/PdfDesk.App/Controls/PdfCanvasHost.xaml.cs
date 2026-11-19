@@ -407,9 +407,14 @@ public sealed partial class PdfCanvasHost : UserControl
         double horizontalOffset = Scroller.HorizontalOffset;
         double centerPad = GetHorizontalCenterPad();
         int bucket = viewModel.GetScaleBucket(sender.Dpi);
-        double bucketScale = bucket / 4.0;
+        double bucketScale = ZoomMath.ScaleFromBucket(bucket);
         double unitsPerPoint = viewModel.Layout.UnitsPerPoint;
         double dipPerTilePixel = unitsPerPoint / bucketScale;
+        // Tiles are 1:1 bitmaps; landing them on fractional device pixels makes
+        // Direct2D bilinear-resample every tile and softens text.
+        double dipPerDevicePixel = sender.Dpi > 0 ? 96.0 / sender.Dpi : 1.0;
+        static double Snap(double dip, double pixelSize) =>
+            Math.Round(dip / pixelSize) * pixelSize;
 
         (int first, int last) = viewModel.Layout.GetVisibleRange(offset, viewportHeight);
         if (first < 0)
@@ -422,8 +427,8 @@ public sealed partial class PdfCanvasHost : UserControl
         for (int pageIndex = first; pageIndex <= last; pageIndex++)
         {
             PageRect rect = viewModel.Layout.GetPageRect(pageIndex);
-            double pageTop = rect.Top - offset;
-            double pageLeft = rect.Left + centerPad - horizontalOffset;
+            double pageTop = Snap(rect.Top - offset, dipPerDevicePixel);
+            double pageLeft = Snap(rect.Left + centerPad - horizontalOffset, dipPerDevicePixel);
             if (pageTop > viewportHeight || pageTop + rect.Height < 0 ||
                 pageLeft > viewportWidth || pageLeft + rect.Width < 0)
             {

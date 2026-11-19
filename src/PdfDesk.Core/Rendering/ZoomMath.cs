@@ -82,6 +82,20 @@ public static class ZoomMath
         return MinZoom;
     }
 
+    /// <summary>
+    /// Buckets per device pixel per point. Coarse quantization makes on-screen
+    /// tiles resample (visible text blur); 1/1024 keeps the error under 0.05%.
+    /// </summary>
+    public const int BucketUnitsPerScale = 1024;
+
+    public const int MaxScaleBucket = 65536;
+
     public static int ScaleBucket(double deviceScale) =>
-        Math.Clamp((int)Math.Round(deviceScale * 4), 1, 128);
+        Math.Clamp(
+            (int)Math.Round(deviceScale * BucketUnitsPerScale),
+            1,
+            MaxScaleBucket);
+
+    public static double ScaleFromBucket(int bucket) =>
+        bucket / (double)BucketUnitsPerScale;
 }

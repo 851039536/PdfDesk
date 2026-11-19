@@ -7,7 +7,7 @@ public readonly record struct TileKey(
     int TileX,
     int TileY)
 {
-    public float Scale => ScaleBucket / 4f;
+    public float Scale => (float)ZoomMath.ScaleFromBucket(ScaleBucket);
 }
 
 public readonly record struct TileRequest(

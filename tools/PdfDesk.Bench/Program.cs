@@ -183,7 +183,7 @@ internal static class Program
 
         Console.WriteLine($"first tile non-white pixels: {nonWhite}");
 
-        foreach (int bucket in new[] { 4, 5 })
+        foreach (int bucket in new[] { 1024, 1280 })
         {
             var probe = new TileRequest(new TileKey(0, bucket, document.Pages[0].Rotation, 0, 0), 0, 0, 1);
             TilePixels? probePixels = renderer.Render(document, probe);
