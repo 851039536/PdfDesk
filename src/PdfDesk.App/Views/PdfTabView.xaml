@@ -1,0 +1,69 @@
+<UserControl
+    x:Class="PdfDesk.App.Views.PdfTabView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:PdfDesk.App.Controls"
+    HorizontalAlignment="Stretch"
+    VerticalAlignment="Stretch"
+    HorizontalContentAlignment="Stretch"
+    VerticalContentAlignment="Stretch">
+
+    <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border
+            x:Name="SearchBar"
+            Padding="8,6"
+            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            Visibility="Collapsed">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MinWidth="160" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox
+                    x:Name="SearchBox"
+                    AutomationProperties.AutomationId="SearchBox"
+                    AutomationProperties.Name="搜索内容"
+                    KeyDown="OnSearchKeyDown"
+                    PlaceholderText="搜索全文，Enter 搜索，Esc 关闭" />
+                <Button
+                    Grid.Column="1"
+                    AutomationProperties.AutomationId="SearchButton"
+                    AutomationProperties.Name="执行搜索"
+                    Click="OnSearchClick"
+                    Content="搜索" />
+                <TextBlock
+                    x:Name="SearchStatus"
+                    Grid.Column="2"
+                    AutomationProperties.AutomationId="SearchStatus"
+                    AutomationProperties.LiveSetting="Polite"
+                    VerticalAlignment="Center" />
+                <Button
+                    Grid.Column="3"
+                    AutomationProperties.AutomationId="SearchPrevButton"
+                    Click="OnPrevClick"
+                    Content="上一处" />
+                <Button
+                    Grid.Column="4"
+                    AutomationProperties.AutomationId="SearchNextButton"
+                    Click="OnNextClick"
+                    Content="下一处" />
+                <Button
+                    Grid.Column="5"
+                    AutomationProperties.AutomationId="SearchCloseButton"
+                    Click="OnCloseSearchClick"
+                    Content="关闭" />
+            </Grid>
+        </Border>
+
+        <controls:PdfCanvasHost x:Name="CanvasHost" Grid.Row="1" />
+    </Grid>
+</UserControl>

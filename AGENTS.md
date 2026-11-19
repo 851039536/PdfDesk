@@ -1,0 +1,47 @@
+# AGENTS.md — PdfDesk
+
+Windows 高性能 PDF 阅读器（.NET 10 + WinUI 3 + PDFium + Win2D）。
+本文件只写改代码的代理需要知道的规则；用户文档见 [README.md](README.md)，架构细节见 [docs/architecture.md](docs/architecture.md)。
+
+## 构建与验证
+
+```bash
+dotnet build src/PdfDesk.Core/PdfDesk.Core.csproj
+dotnet build src/PdfDesk.App/PdfDesk.App.csproj
+dotnet test tests/PdfDesk.Core.Tests/PdfDesk.Core.Tests.csproj
+dotnet test tests/PdfDesk.Integration.Tests/PdfDesk.Integration.Tests.csproj
+```
+
+- 允许代理执行上述构建/测试（本项目无“禁止构建”约定）。
+- UI 改动必须至少跑一次 `tools/smoke.ps1`（启动 + 窗口截图 + `startup.log`），并列出用户需要真机确认的交互点。
+- 不要为验证 UI 去改全局设施；截图只截 PdfDesk 窗口，不截整个桌面。
+
+## 硬性约束
+
+- **PDFium 线程模型**：`PdfDocument` 线程亲和。渲染 worker、搜索 Task、缩略图线程各自打开文档；不要把文档句柄跨线程传递。**渲染 worker 必须保持 1 个**：并发 worker 会让非嵌入字体回退失效（整页空白）。
+- **坐标约定**：`PdfPageInfo.WidthPoints/HeightPoints` 已是 `/Rotate` 后的显示尺寸；`RawWidthPoints/RawHeightPoints` 才是 PDF 用户空间。文本/选区用 Raw + 总旋转。
+- **旋转**：`FPDF_RenderPageBitmap` 会自动应用页面 `/Rotate`，其 `rotate` 参数只传“用户额外旋转”。
+- **渲染路径**：瓦片用 `FPDF_RenderPageBitmap` + 负起点偏移；不要改回 `RenderPageBitmapWithMatrix`（已实测空白）。
+- **缓存**：CPU 瓦片缓存按字节计账；GPU 位图只为可见瓦片创建，并在离屏后释放。新增缓存必须给上限。
+- **冷启动**：启动路径不做 PDFium 初始化、不建 CanvasControl、不扫描最近文件。
+- **配置单一来源**：缓存上限、优先级、瓦片大小只在一个常量/设置处定义，展示与调度自动派生。
+- **异常边界**：PDFium 原生崩溃不可捕获；托管调用必须 try/catch 并写 `%LOCALAPPDATA%\PdfDesk\startup.log`，不要让 UI 线程异常直接崩掉。
+- **初始打开弹框**：窗口刚激活时 `XamlRoot` 可能为空；弹 ContentDialog 前必须 `await EnsureXamlRootAsync()`（密码框、错误提示都走这里）。
+
+## 发布
+
+- 用 `tools/publish.ps1` 发布；它会补齐 WinUI publish 漏掉的 `.xbf`/`.pri`。
+- 发布后必须用 `tools/smoke.ps1 -ExePath <dist exe>` 启动实测，publish 成功不等于可运行。
+- 不要手工移动/删除 `App.xbf`、`MainWindow.xbf`、`Views/`、`Controls/`、`PdfDesk.pri`。
+
+## 布局/续读
+
+- 画布绘制必须扣除 `HorizontalOffset` 并加水平居中偏移；瓦片调度同样要传水平偏移。
+- 续读滚动必须等 `ScrollableHeight` 足够后再 `ChangeView`，并用定时器重试；否则会被旧 extent 夹回 0。
+- `TabView` 必须显式 `VerticalAlignment=Stretch`，`TabViewItem` 内容同样要 Stretch。
+
+## 代码风格
+
+- `if/for/foreach/while` 必须带花括号。
+- 纯逻辑放 `PdfDesk.Core` 并配单测；UI/编排放 `PdfDesk.App`。
+- 不为假想需求加抽象；能用现有类就复用。

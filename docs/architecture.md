@@ -1,0 +1,93 @@
+# PdfDesk 架构
+
+## 分层
+
+| 层 | 项目 | 职责 |
+|---|---|---|
+| 引擎/纯逻辑 | `src/PdfDesk.Core` | PDFium P/Invoke、文档/文本/搜索、布局、瓦片缓存、调度、状态持久化 |
+| UI/编排 | `src/PdfDesk.App` | WinUI 3 外壳、Win2D 画布、标签页、侧栏、对话框、快捷键 |
+| 验证 | `tests/*`、`tools/PdfDesk.Bench` | 纯逻辑单测、真实 PDFium 集成测试、性能基线 |
+
+## 渲染管线
+
+1. `PageLayoutEngine` 根据页面显示尺寸、用户旋转、缩放计算每页 DIP 位置与总高度。
+2. `DocumentTabViewModel.UpdateViewport` 只对可见页（含上下各一页预取）生成 `TileKey`：
+   `(page, scaleBucket, rotationQuarter, tileX, tileY)`，比例按 0.25 分桶。
+3. `RenderQueue` 按优先级出队（可见 0 > 可见页剩余 1 > 邻页 2 > 缩略图 3 > 预取 4）。
+4. 每个 worker 持有独立 `PdfDocument` 与 `TileRenderer`（页句柄 LRU 8）。
+5. 瓦片渲染：512×512 BGRA，白底，`FPDF_RenderPageBitmap(bitmap, page, -tileX*512, -tileY*512, fullW, fullH, userRotation, flags)`。
+6. 结果进入 `TileCache`（默认 128 MB，按字节计账 LRU），worker 通过事件通知 UI 失效重绘。
+7. `PdfCanvasHost` 只把可见瓦片上传为 `CanvasBitmap`（GPU 窗口 ≤64 张），离屏即释放。
+8. 暗色阅读用 `ColorMatrixEffect`（`-0.9·c + 0.95`）在 GPU 反色，不重渲染、不复制缓存。
+
+## 选区与复制
+
+- 指针按下时记录 `(page, charIndex)` 锚点，拖动时把目标位置归一化为 `SelectionRange`：
+  - 同页：闭区间；跨页：锚点页尾段 + 中间整页 + 目标页头段；倒序拖动自动纠正为阅读顺序。
+  - 单次最多 100 页，避免超长拖拽加载过多文本页。
+- 每页选区矩形按行合并，经与渲染相同的 `PageTransform` 映射；复制文本由 `SelectionTextBuilder` 按页顺序以 `\n` 拼接。
+- 文本页按需创建并在新选择/切换文档时释放。
+- 纯逻辑（范围、文本拼接）有单测/集成测试；鼠标拖选到剪贴板已用 `tools/selection-v2.ps1`（SendInput + 工具栏复制按钮）实测，剪贴板得到整页文本。
+- `PDFDESK_DIAG=1` 时输出指针/选区诊断到 `startup.log`，便于排查注入或命中问题。
+
+## 水平/垂直平移与续读
+
+- 画布绘制坐标 = `rect.Left + centerPad - HorizontalOffset`；内容窄于视口时居中，宽于视口时可水平滚动。
+- 瓦片调度也接收水平偏移，避免高倍缩放时只渲染中心列。
+- 续读：保存的偏移在布局产生足够 `ScrollableHeight` 后才应用；否则用 60 ms 定时器重试，避免 `ChangeView` 被旧 extent 夹回 0。
+
+## 线程模型
+
+PDFium 官方只保证“并行处理多个文档”，不保证多线程共享同一文档。因此：
+
+- UI 文档：界面线程，负责页信息、大纲、文本选择、搜索高亮矩形。
+- 渲染 worker ×1：打开自己的 `PdfDocument`。**不要改回多 worker**：实测两个并发 worker 访问非嵌入字体时，PDFium 系统字体回退会互相干扰，所有瓦片变空白（中文整页丢失）。
+- 缩略图线程 ×1：独立文档，结果经 `DispatcherQueue` 回到 UI 创建 `WriteableBitmap`。
+- 搜索：`Task.Run` 内独立文档，整段在同一个线程池线程上执行。
+
+## 已验证的 PDFium 行为（避免回归）
+
+- `FPDF_GetPageSizeByIndexF` **已经应用** `/Rotate`：/Rotate 90 的 612×792 页返回 792×612。不要再交换一次。
+- `FPDF_RenderPageBitmap` **自动应用**页面 `/Rotate`，`rotate` 参数只表示额外旋转。
+- `FPDF_RenderPageBitmapWithMatrix` 在本机实测输出空白（矩阵/clip 约定不兼容当前绑定），已改用 `FPDF_RenderPageBitmap` + 负起点偏移分块。
+- `FPDFText_GetCharBox` 参数顺序为 `(left, right, bottom, top)`，且坐标为 PDF 用户空间（原点左下、y 向上）。
+- `FPDF_FILEACCESS.m_GetBlock` 返回非 0 表示成功，必须填满请求长度；回调委托必须保持根引用。
+- 非嵌入中文字体（SimSun + UniGB-UCS2-H）在**单**渲染线程下可正常回退渲染；并发 worker 会渲染空白。该结论已用 `tools/PdfDesk.Bench --make-cjk` + UI 截图验证。
+
+## WinUI / Win2D 约束
+
+- `CanvasControl` 必须在 ScrollViewer 下层；ScrollViewer 透明背景 + 透明占位 Border 提供滚动与命中。
+- `TabView` 默认只按标签条高度布局，必须显式 `VerticalAlignment=Stretch`，否则文档区高度为 0（已踩）。
+- `TabViewItem` 需显式 `Horizontal/VerticalContentAlignment=Stretch`。
+- 不要在窗口未拿到 `XamlRoot` 时调用 `FocusManager.GetFocusedElement` 或 `ContentDialog.ShowAsync`：初始打开加密 PDF 时对话框会抛 E_INVALIDARG。`MainWindow.EnsureXamlRootAsync` 会等待布局完成后再弹框。
+- 发布版密码流程已用 `tools/password-verify.ps1` 验证：无/错密码保持弹窗，正确密码进入阅读页。
+- `tools/ui-verify.ps1` 已覆盖：搜索（2 命中）、下一处、F3（keybd_event）、50% 缩放、适应宽度 152%、整页 61%、Ctrl+滚轮 100%→115%、页码跳到第 2 页、大纲/缩略图跳页、Ctrl+G、Ctrl+0/1、Ctrl+W、暗色、主题切换、缓存设置 128→64→128、最近文件菜单、旋转、单实例双标签。
+- 合成 Ctrl+C 在本环境被安全软件/系统拦截（其他快捷键正常），复制已用工具栏按钮实测；应用同时注册 KeyboardAccelerator 与 KeyDown 兜底。
+- Ctrl+O 文件选择框已验证：将选择框置前后输入完整路径并回车可打开新标签（`tools/picker-verify.ps1`）。
+- 拖放已验证：真实 Explorer 作为拖源，`sample-drop.pdf` 拖入窗口后标签 1→2，日志 `drop received/open`（`tools/dragdrop-verify.ps1`）。
+- Ctrl+Insert 已验证可复制选区；Ctrl+C 与按钮走同一 CopySelection，仅合成 Ctrl+C 被本环境拦截。
+- `tools/large-doc-verify.ps1` 已验证：2000 页 / 300 MB 文档直接跳到第 2000 页，缓存 112 MB、PrivateBytes 274 MB，页面内容正确渲染。
+- 状态栏与搜索状态使用 `AutomationProperties.LiveSetting=Polite`；工具栏、页码框、标签页、画布均补充 AutomationId/Name。
+- 拖放已实现 `AllowDrop` + `OnDrop`，但本环境的 OLE 拖源无法稳定模拟（DoDragDrop 阻塞），需真机复核；Drop 时会写 `drop received/open` 到 `startup.log`。
+- `CanvasControl.Draw` 在尺寸为 0 时不会触发；排障先看 `startup.log` 中的画布尺寸。
+
+## 发布打包
+
+- `tools/publish.ps1`：Release 自包含发布 + zip。
+- **WinUI 非打包 publish 会漏掉** `App.xbf`、`MainWindow.xbf`、`Views/`、`Controls/`、`PdfDesk.pri`；脚本从 `bin/Release/.../win-x64` 复制补齐。缺这些文件时进程会在 `App constructed` 后崩溃（0x80004005）。
+- 发布后必须用 `smoke.ps1 -ExePath <dist exe>` 实测，不要只以 publish 成功为准。
+- 发布版冷启动实测：进程启动 → 窗口激活约 0.87 s。
+
+## 冷启动
+
+- 启动只做：App ctor → MainWindow（空态）→ Activate。
+- PDFium 在首个 `PdfDocument.Open` 时初始化；空态不创建 CanvasControl。
+- 单实例检查是 `OnLaunched` 第一步。
+- 发布不开 Trimmed / SingleFile；Debug 启动约 0.3–0.5 s，文档打开与首块渲染在 `sample.pdf` 上为毫秒级。
+
+## 测试与性能基线
+
+- 单测 19 项：缓存字节计账、LRU、队列优先级、布局、缩放锚点、旋转变换、跨页选区范围。
+- 集成测试 12 项：进程内生成的 2 页 PDF（含 /Rotate 90、大纲、非嵌入 Helvetica 文本）+ 加密 fixture，覆盖打开、密码、文本、搜索、命中、瓦片/整页/缩略图渲染、大纲、跨页复制文本。
+- `PdfDesk.Bench`：2000 页 553 KB 文档打开 75 ms；2000 页 300 MB 文档打开 1745 ms；100 tiles 滚动模拟 27 ms；PrivateBytes 约 93 MB；缓存 77/128 MB。
+- 大文件（300 MB / 2000 页）已用生成文档验证打开与内存；真实扫描件仍需抽样验收。

@@ -1,0 +1,12 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="src/PdfDesk.Core/PdfDesk.Core.csproj" />
+  <Project Path="src/PdfDesk.App/PdfDesk.App.csproj">
+    <Platform Solution="*|x64" Project="x64" />
+  </Project>
+  <Project Path="tests/PdfDesk.Core.Tests/PdfDesk.Core.Tests.csproj" />
+  <Project Path="tests/PdfDesk.Integration.Tests/PdfDesk.Integration.Tests.csproj" />
+  <Project Path="tools/PdfDesk.Bench/PdfDesk.Bench.csproj" />
+</Solution>

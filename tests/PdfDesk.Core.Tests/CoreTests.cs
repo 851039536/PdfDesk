@@ -1,0 +1,234 @@
+using PdfDesk.Pdf;
+using PdfDesk.Rendering;
+using PdfDesk.Selection;
+using Xunit;
+
+namespace PdfDesk.Core.Tests;
+
+public class TileCacheTests
+{
+    [Fact]
+    public void EvictsLeastRecentlyUsedWhenOverBudget()
+    {
+        var cache = new TileCache(budgetBytes: 3 * 40_000);
+        var keys = Enumerable.Range(0, 3)
+            .Select(i => new TileKey(0, 4, 0, i, 0))
+            .ToArray();
+
+        foreach (TileKey key in keys)
+        {
+            cache.Add(key, new TilePixels(100, 100));
+        }
+
+        Assert.True(cache.TryGet(keys[0], out _));
+
+        cache.Add(new TileKey(0, 4, 0, 3, 0), new TilePixels(100, 100));
+
+        Assert.False(cache.TryGet(keys[1], out _));
+        Assert.True(cache.TryGet(keys[0], out _));
+        Assert.True(cache.Contains(keys[2]));
+        Assert.True(cache.Bytes <= cache.BudgetBytes);
+    }
+
+    [Fact]
+    public void ContainsDoesNotAffectLruOrder()
+    {
+        var cache = new TileCache(budgetBytes: 2 * 40_000);
+        var first = new TileKey(0, 4, 0, 0, 0);
+        var second = new TileKey(0, 4, 0, 1, 0);
+        cache.Add(first, new TilePixels(100, 100));
+        cache.Add(second, new TilePixels(100, 100));
+
+        Assert.True(cache.Contains(first));
+
+        cache.Add(new TileKey(0, 4, 0, 2, 0), new TilePixels(100, 100));
+
+        Assert.False(cache.Contains(first));
+        Assert.True(cache.Contains(second));
+    }
+}
+
+public class RenderQueueTests
+{
+    [Fact]
+    public void DequeuesByPriorityThenFifo()
+    {
+        var queue = new RenderQueue();
+        var prefetch = Request(4, 0);
+        var visible = Request(0, 1);
+        var adjacent = Request(2, 2);
+        queue.Enqueue(prefetch);
+        queue.Enqueue(visible);
+        queue.Enqueue(adjacent);
+
+        Assert.Equal(3, queue.Count);
+        Assert.True(queue.TryDequeue(out TileRequest first));
+        Assert.Equal(visible.Key.PageIndex, first.Key.PageIndex);
+        Assert.True(queue.TryDequeue(out TileRequest second));
+        Assert.Equal(adjacent.Key.PageIndex, second.Key.PageIndex);
+        Assert.True(queue.TryDequeue(out TileRequest third));
+        Assert.Equal(prefetch.Key.PageIndex, third.Key.PageIndex);
+    }
+
+    private static TileRequest Request(int priority, int page) =>
+        new(new TileKey(page, 4, 0, 0, 0), 0, priority, 1);
+}
+
+public class PageLayoutTests
+{
+    private static readonly PdfPageInfo[] Pages =
+    [
+        new(0, 612, 792, 0, "1"),
+        new(1, 792, 612, 1, "2"),
+    ];
+
+    [Fact]
+    public void ComputesTopsAndTotalHeight()
+    {
+        var layout = new PageLayoutEngine(Pages) { PaddingDip = 12, GapDip = 12 };
+        layout.Configure(1.0, 0);
+
+        PageRect first = layout.GetPageRect(0);
+        PageRect second = layout.GetPageRect(1);
+
+        Assert.Equal(12, first.Top, 3);
+        Assert.Equal(792 * 96.0 / 72.0, first.Height, 3);
+        Assert.Equal(first.Top + first.Height + 12, second.Top, 3);
+        Assert.Equal(second.Top + second.Height + 12, layout.TotalHeight, 3);
+        Assert.Equal(792 * 96.0 / 72.0, second.Width, 3);
+    }
+
+    [Fact]
+    public void VisibleRangeAndPageLookup()
+    {
+        var layout = new PageLayoutEngine(Pages) { PaddingDip = 0, GapDip = 0 };
+        layout.Configure(1.0, 0);
+
+        (int first, int last) = layout.GetVisibleRange(0, 100);
+        Assert.Equal((0, 0), (first, last));
+
+        PageRect second = layout.GetPageRect(1);
+        (first, last) = layout.GetVisibleRange(second.Top + 10, 100);
+        Assert.Equal((1, 1), (first, last));
+        Assert.Equal(1, layout.GetPageAtOffset(second.Top + 10));
+    }
+
+    [Fact]
+    public void UserRotationSwapsDimensions()
+    {
+        var layout = new PageLayoutEngine(Pages) { PaddingDip = 0, GapDip = 0 };
+        layout.Configure(1.0, 1);
+
+        PageRect first = layout.GetPageRect(0);
+        Assert.Equal(792 * 96.0 / 72.0, first.Width, 3);
+        Assert.Equal(612 * 96.0 / 72.0, first.Height, 3);
+    }
+}
+
+public class ZoomMathTests
+{
+    [Fact]
+    public void AnchorOffsetKeepsPointUnderCursor()
+    {
+        double offset = ZoomMath.AnchorOffset(100, 50, 1.0, 2.0, 5000, 1000);
+        Assert.Equal(250, offset, 3);
+    }
+
+    [Fact]
+    public void AnchorOffsetClampsToContent()
+    {
+        Assert.Equal(0, ZoomMath.AnchorOffset(0, 0, 2.0, 1.0, 100, 1000), 3);
+    }
+
+    [Fact]
+    public void FitWidthFitsViewportMinusPadding()
+    {
+        double zoom = ZoomMath.FitWidth(1000, 612, 12);
+        Assert.Equal((1000 - 24) / (612 * 96.0 / 72.0), zoom, 3);
+    }
+
+    [Fact]
+    public void NextPresetSteps()
+    {
+        Assert.Equal(1.25, ZoomMath.NextPreset(1.0, 1), 3);
+        Assert.Equal(0.75, ZoomMath.NextPreset(1.0, -1), 3);
+    }
+}
+
+public class PageTransformTests
+{
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void ViewToPageRoundTrips(int rotation)
+    {
+        const double width = 612;
+        const double height = 792;
+        const double units = 1.8;
+
+        (double viewX, double viewY) = PageTransform.PageToView(123, 456, width, height, rotation, units);
+        (double pageX, double pageY) = PageTransform.ViewToPage(viewX, viewY, width, height, rotation, units);
+
+        Assert.Equal(123, pageX, 6);
+        Assert.Equal(456, pageY, 6);
+    }
+}
+
+public class SelectionRangeTests
+{
+    private static int[] Counts(params int[] counts) => counts;
+
+    [Fact]
+    public void SamePageSelectsInclusiveRange()
+    {
+        IReadOnlyList<SelectionSpan> spans = SelectionRange.Build(0, 10, 0, 4, _ => 100);
+
+        SelectionSpan span = Assert.Single(spans);
+        Assert.Equal(new SelectionSpan(0, 4, 7), span);
+    }
+
+    [Fact]
+    public void ForwardMultiPageSelectionIncludesFullMiddlePages()
+    {
+        int[] counts = Counts(100, 50, 80);
+
+        IReadOnlyList<SelectionSpan> spans = SelectionRange.Build(0, 90, 2, 9, p => counts[p]);
+
+        Assert.Equal(3, spans.Count);
+        Assert.Equal(new SelectionSpan(0, 90, 10), spans[0]);
+        Assert.Equal(new SelectionSpan(1, 0, 50), spans[1]);
+        Assert.Equal(new SelectionSpan(2, 0, 10), spans[2]);
+    }
+
+    [Fact]
+    public void BackwardSelectionNormalizesToReadingOrder()
+    {
+        int[] counts = Counts(100, 50, 80);
+
+        IReadOnlyList<SelectionSpan> spans = SelectionRange.Build(2, 9, 0, 90, p => counts[p]);
+
+        Assert.Equal(3, spans.Count);
+        Assert.Equal(0, spans[0].PageIndex);
+        Assert.Equal(90, spans[0].Start);
+        Assert.Equal(2, spans[^1].PageIndex);
+        Assert.Equal(10, spans[^1].Count);
+    }
+
+    [Fact]
+    public void HugeSelectionIsCappedToMaxPages()
+    {
+        IReadOnlyList<SelectionSpan> spans = SelectionRange.Build(0, 0, 500, 5, _ => 10, maxPages: 100);
+
+        Assert.True(spans.Count <= 101);
+        Assert.Equal(500, spans[^1].PageIndex);
+    }
+
+    [Fact]
+    public void EmptyPagesProduceNoSpan()
+    {
+        IReadOnlyList<SelectionSpan> spans = SelectionRange.Build(0, 0, 0, 0, _ => 0);
+        Assert.Empty(spans);
+    }
+}

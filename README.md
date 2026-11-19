@@ -1,0 +1,99 @@
+# PdfDesk
+
+Windows 高性能 PDF 阅读器：.NET 10 + WinUI 3 + PDFium + Win2D。
+
+## 特性（v1）
+
+- 连续滚动阅读，512² 分块渲染 + 字节计账 LRU（默认 128 MB/文档，可在设置切换 64/128/256）；单渲染线程，规避 PDFium 字体回退竞态
+- 缩放（适应宽度、整页、25%–400%、Ctrl+滚轮锚点缩放）、旋转、水平/垂直滚动
+- 多标签、拖放/文件对话框/命令行打开、单实例转发、最近文件菜单
+- 文本选择与复制（跨页选择输出按阅读顺序；Ctrl+C 或工具栏复制按钮）
+- 全文搜索（Enter/F3、高亮、上/下一处）
+- 大纲与缩略图侧栏（按需渲染）
+- 暗色阅读（GPU 反色，不重渲染）、主题跟随系统/浅色/深色
+- 最近文件、按文件记住缩放/旋转/页码（翻页即保存）
+- 密码 PDF、启动日志、异常日志、崩溃后自动重启并续读最近文件
+- 非嵌入中文字体验证（SimSun fallback）
+- 加密 PDF 已验证：缺失/错误密码提示，正确密码打开并渲染
+
+不做（v1）：注释/表单/签名、打印、arm64 发布、OCR。
+
+## 构建与运行
+
+```bash
+dotnet build PdfDesk.slnx
+dotnet test tests/PdfDesk.Core.Tests/PdfDesk.Core.Tests.csproj
+dotnet test tests/PdfDesk.Integration.Tests/PdfDesk.Integration.Tests.csproj
+dotnet run --project tools/PdfDesk.Bench -- samples/sample.pdf
+```
+
+应用输出：`src/PdfDesk.App/bin/Debug/net10.0-windows10.0.19041.0/win-x64/PdfDesk.exe`。
+`pdfium.dll` 由 `bblanchon.PDFium.Win32` 自动复制到输出目录。
+
+## 打包
+
+```bash
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/publish.ps1
+```
+
+产物：`dist/PdfDesk-win-x64/Release/` 与 `dist/PdfDesk-win-x64-Release.zip`（约 101 MB）。
+WinUI 非打包发布可能漏掉编译后的 XAML（`.xbf`、`.pri`），`publish.ps1` 会从 Release 构建输出补齐；发布后必须用 `smoke.ps1 -ExePath <发布版 exe>` 验证。
+
+## 验证工具
+
+- `tools/smoke.ps1`：启动应用、打开样例、只截取 PdfDesk 窗口、检查启动日志与崩溃。
+- `tools/ui-verify.ps1`：UIA 验证搜索、暗色、侧栏、缩略图、旋转、单实例多标签。
+- `tools/restore-verify.ps1`：预置阅读位置，验证续读与旋转页渲染。
+- `tools/large-doc-verify.ps1`：2000 页/300 MB 文档跳转到末页并截图、记录内存。
+- `tools/selection-v2.ps1`：SendInput 鼠标拖选 + 工具栏复制按钮 + 剪贴板校验（已验证复制整页文本）。
+- `tools/password-verify.ps1`：加密 PDF 密码框（错误密码保持弹窗、正确密码打开）。
+- `tools/picker-verify.ps1`：Ctrl+O 文件选择框，前台化后输入路径并打开为新标签。
+- `tools/publish.ps1`：自包含发布 + zip。
+
+样例生成：
+
+```bash
+dotnet run --project tools/PdfDesk.Bench -- --make-sample samples/sample.pdf
+dotnet run --project tools/PdfDesk.Bench -- --make-large samples/large-2000.pdf 2000
+```
+
+## 实测结果
+
+| 场景 | 结果 |
+|---|---|
+| 2000 页 / 553 KB | 打开 75 ms，预览 20 页 8 ms，PrivateBytes 94 MB |
+| 2000 页 / 300 MB | 打开 1745 ms，滚动模拟 100 tiles 27 ms，PrivateBytes 93 MB |
+| 2000 页 / 300 MB（真实 UI） | 跳到第 2000 页，缓存 112 MB，PrivateBytes 274 MB，页面内容正确渲染 |
+| 冷启动（发布版） | 进程启动 → 窗口激活约 0.87 s，首个页面绘制约 1.38 s |
+| 瓦片缓存 | 100 个 512² 瓦片后占用 77 MB，未超 128 MB 预算 |
+
+截图证据：`samples/ui-search.png`、`ui-search-next.png`、`ui-search-f3.png`、`ui-zoom-50.png`、`ui-page2.png`、`ui-dark.png`、`ui-thumbnails.png`、`ui-sidebar.png`（大纲）、`ui-rotate.png`、`ui-multitab.png`、`ui-restore-page2.png`、`ui-password-open.png`。
+
+已通过 UIA 实测：搜索（2 处命中）、下一处、F3 跳转、50% 缩放、适应宽度 152%、整页 61%、Ctrl+滚轮 100%→115%、400% 缩放、页码跳转到第 2 页并渲染旋转内容、2000 页文档跳转到末页并渲染、大纲与缩略图跳页、Ctrl+G 聚焦页码、Ctrl+0/1、Ctrl+W 关标签、暗色阅读、应用主题切深色/恢复系统、设置缓存 128→64→128、最近文件菜单、Ctrl+O 文件选择框打开新标签、真实 Explorer 拖放打开新标签、单实例双标签、密码流程、续读（含 125% + 旋转）、鼠标拖选 + 复制整页文本（工具栏与 Ctrl+Insert）。状态栏/搜索状态已设置为 UIA LiveRegion Polite。
+
+## 架构
+
+```
+WinUI 3 (TabView / CommandBar / 侧栏)
+   └─ PdfCanvasHost (CanvasControl + 透明 ScrollViewer, 水平/垂直平移)
+        └─ DocumentTabViewModel (布局、调度、搜索、选区、缩略图、续读)
+             ├─ PdfDocument / PdfTextPage  (PDFium P/Invoke, 每线程一个实例)
+             ├─ PageLayoutEngine / ZoomMath
+             ├─ SelectionRange / SelectionTextBuilder
+             └─ RenderScheduler → 1 个渲染线程 → TileCache (LRU)
+```
+
+- PDFium 为 BSD-3-Clause、非 V8 构建；PDF 只读打开，不执行 JS。
+- 渲染线程各自打开独立 `FPDF_DOCUMENT`，规避 PDFium 线程限制。
+- **渲染线程数为 1**：实测两个并发 worker 会让非嵌入中文字体的系统回退互相干扰，整页变空白；单 worker 渲染中文正常。
+- CPU 瓦片缓存是唯一权威；GPU 只保留可见窗口（≤64 张位图）。
+
+细节与已踩坑见 [docs/architecture.md](docs/architecture.md)。
+
+## 已知限制 / 待真机确认
+
+- 鼠标拖选与复制已实测（SendInput 拖选 + 工具栏复制 + Ctrl+Insert，剪贴板得到选中文本）；本环境合成 Ctrl+C 被拦截，Ctrl+C 键需真机确认（与 Ctrl+Insert/按钮走同一路径）。
+- 非嵌入中文字体已验证可渲染（SimSun 系统回退）；其他字体与复杂 CMap 仍建议用真实文档复核。
+- 拖放已用真实 Explorer 拖拽验证（标签 1→2，`drop received/open` 日志）。
+- 高倍缩放或旋转后页面宽于视口时可水平滚动，但不会自动适配；可用“适应宽度”。
+- 缩略图为按需渲染，超大文档首次打开侧栏会有加载过程。

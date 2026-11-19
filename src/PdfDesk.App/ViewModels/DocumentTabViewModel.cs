@@ -1,0 +1,549 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices.WindowsRuntime;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using PdfDesk.Pdf;
+using PdfDesk.Rendering;
+using PdfDesk.Storage;
+
+namespace PdfDesk.App.ViewModels;
+
+public readonly record struct HighlightRect(double X, double Y, double Width, double Height, bool IsCurrent)
+{
+    public static HighlightRect FromBox(PdfCharBox box, PdfPageInfo page, int userRotation, double unitsPerPoint, bool current)
+    {
+        int rotation = (page.Rotation + userRotation) & 3;
+        (double x1, double y1) = PageTransform.PageToView(box.Left, box.Bottom, page.RawWidthPoints, page.RawHeightPoints, rotation, unitsPerPoint);
+        (double x2, double y2) = PageTransform.PageToView(box.Right, box.Top, page.RawWidthPoints, page.RawHeightPoints, rotation, unitsPerPoint);
+
+        return new HighlightRect(
+            Math.Min(x1, x2),
+            Math.Min(y1, y2),
+            Math.Abs(x2 - x1),
+            Math.Abs(y2 - y1),
+            current);
+    }
+}
+
+public sealed record SearchHit(int PageIndex, int CharIndex, int CharCount, string Snippet);
+
+public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
+{
+    private readonly string _path;
+    private readonly string? _password;
+    private readonly AppStateStore _store;
+    private readonly DispatcherQueue _dispatcher;
+    private readonly HashSet<TileKey> _pending = new();
+    private readonly object _pendingGate = new();
+    private readonly BlockingCollection<(int PageIndex, int Rotation, Action<ImageSource> Ready)> _thumbnailQueue = new();
+    private readonly CancellationTokenSource _thumbnailCts = new();
+    private readonly Dictionary<int, (int Version, double UnitsPerPoint, List<HighlightRect> Rects)> _highlightCache = new();
+    private readonly object _thumbnailGate = new();
+    private readonly List<SearchHit> _searchHits = new();
+    private readonly double _maxPageDimensionPoints;
+
+    private Thread? _thumbnailThread;
+    private int _searchVersion;
+    private int _currentHitIndex = -1;
+    private bool _disposed;
+
+    public DocumentTabViewModel(string path, string? password, AppStateStore store, ReadingPosition? position = null)
+    {
+        _path = path;
+        _password = password;
+        _store = store;
+        _dispatcher = DispatcherQueue.GetForCurrentThread()
+            ?? throw new InvalidOperationException("DocumentTabViewModel must be created on the UI thread.");
+
+        Document = PdfDocument.Open(path, password);
+        App.Log("PdfDocument opened");
+        Title = Document.Metadata.Title ?? Path.GetFileNameWithoutExtension(path);
+        _maxPageDimensionPoints = Document.Pages.Count == 0
+            ? 612
+            : Document.Pages.Max(p => Math.Max(p.RawWidthPoints, p.RawHeightPoints));
+
+        Zoom = ZoomMath.Clamp(position?.Zoom ?? 1.0);
+        UserRotation = (position?.Rotation ?? 0) & 3;
+        Layout = new PageLayoutEngine(Document.Pages);
+        Layout.Configure(Zoom, UserRotation);
+
+        long cacheBytes = Math.Clamp(store.Settings.TileCacheMegabytes, 32, 512) * 1024L * 1024L;
+        Cache = new TileCache(cacheBytes);
+        // A single render thread avoids races in PDFium's system-font fallback,
+        // which produced blank non-embedded CJK pages with concurrent workers.
+        Scheduler = new RenderScheduler(path, Cache, workerCount: 1, password: password);
+        Scheduler.TileReady += OnTileReady;
+        Scheduler.TileFailed += OnTileFailed;
+        Scheduler.WorkerFailed += OnWorkerFailed;
+        App.Log("render scheduler started");
+
+        RestorePosition = position;
+    }
+
+    public PdfDocument Document { get; }
+
+    public PageLayoutEngine Layout { get; }
+
+    public TileCache Cache { get; }
+
+    public RenderScheduler Scheduler { get; }
+
+    public ReadingPosition? RestorePosition { get; }
+
+    public string FilePath => _path;
+
+    public string Title { get; }
+
+    public int PageCount => Document.PageCount;
+
+    public double Zoom { get; private set; }
+
+    public int UserRotation { get; private set; }
+
+    public int CurrentPage { get; private set; }
+
+    public bool DarkReading { get; set; }
+
+    public string? Password => _password;
+
+    public IReadOnlyList<SearchHit> SearchHits => _searchHits;
+
+    public int CurrentHitIndex => _currentHitIndex;
+
+    public event Action? RepaintRequested;
+
+    public event Action? LayoutChanged;
+
+    public event Action<SearchHit>? SearchHitActivated;
+
+    public void UpdateViewport(
+        double offset,
+        double viewportWidthDip,
+        double viewportHeightDip,
+        double dpi,
+        double horizontalOffset = 0,
+        double horizontalCenterPad = 0)
+    {
+        if (_disposed || viewportHeightDip <= 0 || viewportWidthDip <= 0)
+        {
+            return;
+        }
+
+        int bucket = GetScaleBucket(dpi);
+        double bucketScale = bucket / 4.0;
+        double units = Layout.UnitsPerPoint;
+        double dipPerTile = 512.0 * units / bucketScale;
+        if (dipPerTile <= 0)
+        {
+            return;
+        }
+
+        (int first, int last) = Layout.GetVisibleRange(offset, viewportHeightDip);
+        if (first < 0)
+        {
+            return;
+        }
+
+        int generation = Scheduler.Generation;
+        for (int pageIndex = Math.Max(0, first - 1); pageIndex <= Math.Min(PageCount - 1, last + 1); pageIndex++)
+        {
+            PdfPageInfo info = Document.Pages[pageIndex];
+            PageRect rect = Layout.GetPageRect(pageIndex);
+            int rotation = (info.Rotation + UserRotation) & 3;
+            (double rotatedWidth, double rotatedHeight) = PageTransform.RotatedSize(
+                info.WidthPoints,
+                info.HeightPoints,
+                UserRotation);
+
+            int columns = Math.Max(1, (int)Math.Ceiling(rotatedWidth * bucketScale / TileRenderer.TileSize));
+            int rows = Math.Max(1, (int)Math.Ceiling(rotatedHeight * bucketScale / TileRenderer.TileSize));
+
+            int startColumn = 0;
+            int endColumn = columns - 1;
+            if (rect.Width > viewportWidthDip)
+            {
+                double pageLeftInView = rect.Left - horizontalOffset + horizontalCenterPad;
+                double xStart = Math.Max(0, -pageLeftInView);
+                double xEnd = Math.Max(0, viewportWidthDip - pageLeftInView);
+                startColumn = Math.Clamp((int)Math.Floor(xStart / dipPerTile), 0, columns - 1);
+                endColumn = Math.Clamp((int)Math.Floor(xEnd / dipPerTile), 0, columns - 1);
+            }
+
+            double pageTopInView = rect.Top - offset;
+            int startRow = Math.Clamp((int)Math.Floor(Math.Max(0, -pageTopInView) / dipPerTile), 0, rows - 1);
+            int endRow = Math.Clamp((int)Math.Floor(Math.Max(0, viewportHeightDip - pageTopInView) / dipPerTile), 0, rows - 1);
+
+            bool adjacent = pageIndex < first || pageIndex > last;
+            int priority = adjacent ? RenderPriority.AdjacentPage : RenderPriority.VisibleTile;
+
+            for (int row = startRow; row <= endRow; row++)
+            {
+                for (int column = startColumn; column <= endColumn; column++)
+                {
+                    var key = new TileKey(pageIndex, bucket, rotation, column, row);
+                    if (Cache.Contains(key))
+                    {
+                        continue;
+                    }
+
+                    lock (_pendingGate)
+                    {
+                        if (!_pending.Add(key))
+                        {
+                            continue;
+                        }
+                    }
+
+                    Scheduler.Enqueue(new TileRequest(key, UserRotation, priority, generation));
+                }
+            }
+        }
+    }
+
+    public TilePixels? TryGetTile(TileKey key)
+    {
+        return Cache.TryGet(key, out TilePixels pixels) ? pixels : null;
+    }
+
+    public int GetScaleBucket(double dpi)
+    {
+        int bucket = ZoomMath.ScaleBucket(Zoom * dpi / 72.0);
+        // Security/perf guard: never rasterize a page larger than 16000 px per side.
+        const double maxRenderPixels = 16000.0;
+        int cap = (int)Math.Floor(maxRenderPixels * 4.0 / Math.Max(1.0, _maxPageDimensionPoints));
+        return Math.Clamp(bucket, 1, Math.Max(1, Math.Min(128, cap)));
+    }
+
+    public void SetZoom(double zoom)
+    {
+        zoom = ZoomMath.Clamp(zoom);
+        if (Math.Abs(zoom - Zoom) < 0.001)
+        {
+            return;
+        }
+
+        Zoom = zoom;
+        Layout.Configure(zoom, UserRotation);
+        InvalidateTiles();
+        LayoutChanged?.Invoke();
+    }
+
+    public void Rotate()
+    {
+        UserRotation = (UserRotation + 1) & 3;
+        Layout.Configure(Zoom, UserRotation);
+        InvalidateTiles();
+        LayoutChanged?.Invoke();
+    }
+
+    public void SetCurrentPage(int pageIndex)
+    {
+        CurrentPage = Math.Clamp(pageIndex, 0, Math.Max(0, PageCount - 1));
+    }
+
+    public void SetDarkReading(bool dark)
+    {
+        if (DarkReading == dark)
+        {
+            return;
+        }
+
+        DarkReading = dark;
+        RepaintRequested?.Invoke();
+    }
+
+    public async Task<IReadOnlyList<SearchHit>> SearchAsync(string query, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return [];
+        }
+
+        return await Task.Run(() =>
+        {
+            var results = new List<SearchHit>();
+            using PdfDocument document = PdfDocument.Open(_path, _password);
+            for (int pageIndex = 0; pageIndex < document.PageCount && results.Count < 1000; pageIndex++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using PdfTextPage textPage = document.CreateTextPage(pageIndex);
+                foreach (PdfTextMatch match in textPage.Find(query, limit: 50))
+                {
+                    int snippetCount = Math.Min(match.CharCount + 40, textPage.CharCount - match.CharIndex);
+                    string snippet = textPage.GetText(match.CharIndex, Math.Max(0, snippetCount))
+                        .Replace('\r', ' ')
+                        .Replace('\n', ' ')
+                        .Trim();
+                    results.Add(new SearchHit(pageIndex, match.CharIndex, match.CharCount, snippet));
+                }
+            }
+
+            return (IReadOnlyList<SearchHit>)results;
+        }, cancellationToken);
+    }
+
+    public void SetSearchResults(IReadOnlyList<SearchHit> hits)
+    {
+        _searchHits.Clear();
+        _searchHits.AddRange(hits);
+        _currentHitIndex = hits.Count > 0 ? 0 : -1;
+        _searchVersion++;
+        _highlightCache.Clear();
+        RepaintRequested?.Invoke();
+    }
+
+    public void ClearSearch()
+    {
+        _searchHits.Clear();
+        _currentHitIndex = -1;
+        _searchVersion++;
+        _highlightCache.Clear();
+        RepaintRequested?.Invoke();
+    }
+
+    public SearchHit? MoveSearch(int direction)
+    {
+        if (_searchHits.Count == 0)
+        {
+            return null;
+        }
+
+        _currentHitIndex = (_currentHitIndex + direction + _searchHits.Count) % _searchHits.Count;
+        _highlightCache.Clear();
+        SearchHit hit = _searchHits[_currentHitIndex];
+        SearchHitActivated?.Invoke(hit);
+        RepaintRequested?.Invoke();
+        return hit;
+    }
+
+    public SearchHit? CurrentHit =>
+        _currentHitIndex >= 0 && _currentHitIndex < _searchHits.Count ? _searchHits[_currentHitIndex] : null;
+
+    public IReadOnlyList<HighlightRect> GetSearchHighlights(int pageIndex, double unitsPerPoint)
+    {
+        if (_highlightCache.TryGetValue(pageIndex, out var cached)
+            && cached.Version == _searchVersion
+            && Math.Abs(cached.UnitsPerPoint - unitsPerPoint) < 0.0001)
+        {
+            return cached.Rects;
+        }
+
+        var rects = new List<HighlightRect>();
+        PdfPageInfo page = Document.Pages[pageIndex];
+        using PdfTextPage? textPage = TryCreateTextPage(pageIndex);
+
+        if (textPage is not null)
+        {
+            for (int hitIndex = 0; hitIndex < _searchHits.Count; hitIndex++)
+            {
+                SearchHit hit = _searchHits[hitIndex];
+                if (hit.PageIndex != pageIndex)
+                {
+                    continue;
+                }
+
+                PdfCharBox box = Union(hit.CharIndex, hit.CharCount, textPage);
+                if (!box.IsEmpty)
+                {
+                    rects.Add(HighlightRect.FromBox(box, page, UserRotation, unitsPerPoint, hitIndex == _currentHitIndex));
+                }
+            }
+        }
+
+        _highlightCache[pageIndex] = (_searchVersion, unitsPerPoint, rects);
+        return rects;
+    }
+
+    public void RequestThumbnail(int pageIndex, Action<ImageSource> onReady)
+    {
+        EnsureThumbnailThread();
+        try
+        {
+            _thumbnailQueue.Add((pageIndex, UserRotation, onReady));
+        }
+        catch (InvalidOperationException)
+        {
+            // Queue was completed during shutdown.
+        }
+    }
+
+    public void SavePosition(double scrollOffset)
+    {
+        var position = new ReadingPosition
+        {
+            Zoom = Zoom,
+            Rotation = UserRotation,
+            PageIndex = CurrentPage,
+            ScrollOffset = scrollOffset,
+        };
+        _store.SetPosition(_path, position);
+    }
+
+    private PdfTextPage? TryCreateTextPage(int pageIndex)
+    {
+        try
+        {
+            return Document.CreateTextPage(pageIndex);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static PdfCharBox Union(int start, int count, PdfTextPage textPage)
+    {
+        double left = double.MaxValue;
+        double bottom = double.MaxValue;
+        double right = double.MinValue;
+        double top = double.MinValue;
+        bool any = false;
+
+        for (int i = start; i < start + count && i < textPage.CharCount; i++)
+        {
+            PdfCharBox box = textPage.GetCharBox(i);
+            if (box.IsEmpty)
+            {
+                continue;
+            }
+
+            any = true;
+            left = Math.Min(left, box.Left);
+            bottom = Math.Min(bottom, box.Bottom);
+            right = Math.Max(right, box.Right);
+            top = Math.Max(top, box.Top);
+        }
+
+        return any ? new PdfCharBox(start, left, bottom, right, top) : default;
+    }
+
+    private void EnsureThumbnailThread()
+    {
+        lock (_thumbnailGate)
+        {
+            if (_thumbnailThread is not null)
+            {
+                return;
+            }
+
+            _thumbnailThread = new Thread(ThumbnailLoop)
+            {
+                IsBackground = true,
+                Name = "PdfDesk.Thumbnails",
+            };
+            _thumbnailThread.Start();
+        }
+    }
+
+    private void ThumbnailLoop()
+    {
+        try
+        {
+            using PdfDocument document = PdfDocument.Open(_path, _password);
+            using var renderer = new TileRenderer();
+
+            foreach ((int pageIndex, int userRotation, Action<ImageSource> ready) in _thumbnailQueue.GetConsumingEnumerable(_thumbnailCts.Token))
+            {
+                try
+                {
+                    PdfPageInfo info = document.Pages[pageIndex];
+                    double displayWidth = PageTransform.RotatedSize(info.WidthPoints, info.HeightPoints, userRotation).Width;
+                    int bucket = ZoomMath.ScaleBucket(300.0 / Math.Max(1.0, displayWidth));
+                    var request = new TileRequest(
+                        new TileKey(pageIndex, bucket, (info.Rotation + userRotation) & 3, 0, 0),
+                        0,
+                        RenderPriority.Thumbnail,
+                        Scheduler.Generation);
+
+                    TilePixels? pixels = renderer.Render(document, request);
+                    if (pixels is null)
+                    {
+                        continue;
+                    }
+
+                    _dispatcher.TryEnqueue(() =>
+                    {
+                        try
+                        {
+                            var bitmap = new WriteableBitmap(pixels.Width, pixels.Height);
+                            using (Stream stream = bitmap.PixelBuffer.AsStream())
+                            {
+                                stream.Write(pixels.Buffer, 0, pixels.Buffer.Length);
+                            }
+
+                            bitmap.Invalidate();
+                            ready(bitmap);
+                        }
+                        catch
+                        {
+                            // A failed thumbnail must not break the reader.
+                        }
+                    });
+                }
+                catch
+                {
+                    // Skip unreadable pages.
+                }
+            }
+        }
+        catch
+        {
+            // Thumbnails are optional; the main reader still works.
+        }
+    }
+
+    private void OnTileReady(TileKey key)
+    {
+        lock (_pendingGate)
+        {
+            _pending.Remove(key);
+        }
+
+        _dispatcher.TryEnqueue(() => RepaintRequested?.Invoke());
+    }
+
+    private void OnTileFailed(TileKey key, Exception exception)
+    {
+        lock (_pendingGate)
+        {
+            _pending.Remove(key);
+        }
+    }
+
+    private void OnWorkerFailed(Exception exception)
+    {
+        // Worker startup failure leaves tiles blank; the UI stays responsive.
+    }
+
+    private void InvalidateTiles()
+    {
+        Scheduler.SetGeneration();
+        lock (_pendingGate)
+        {
+            _pending.Clear();
+        }
+
+        _highlightCache.Clear();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        Scheduler.Dispose();
+        Cache.Clear();
+        Document.Dispose();
+
+        _thumbnailCts.Cancel();
+        _thumbnailQueue.CompleteAdding();
+        _thumbnailThread?.Join(1500);
+        _thumbnailQueue.Dispose();
+        _thumbnailCts.Dispose();
+    }
+}

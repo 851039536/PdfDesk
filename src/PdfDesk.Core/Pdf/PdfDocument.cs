@@ -1,0 +1,286 @@
+using System.Runtime.InteropServices;
+using PdfDesk.Interop;
+
+namespace PdfDesk.Pdf;
+
+public sealed class PdfDocument : IDisposable
+{
+    private readonly PdfFileAccess _file;
+    private readonly IntPtr _handle;
+    private readonly int _ownerThreadId;
+    private readonly PdfPageInfo[] _pages;
+    private bool _disposed;
+
+    private PdfDocument(string path, string? password)
+    {
+        PdfiumLibrary.EnsureInitialized();
+        Path = path;
+        _ownerThreadId = Environment.CurrentManagedThreadId;
+        _file = new PdfFileAccess(path);
+
+        try
+        {
+            _handle = PdfiumNative.LoadCustomDocument(ref _file.Access, password);
+            if (_handle == IntPtr.Zero)
+            {
+                throw new PdfiumException((PdfError)PdfiumNative.GetLastError(), path);
+            }
+
+            PageCount = PdfiumNative.GetPageCount(_handle);
+            Permissions = PdfiumNative.GetDocPermissions(_handle);
+            SecurityHandlerRevision = PdfiumNative.GetSecurityHandlerRevision(_handle);
+
+            _pages = new PdfPageInfo[PageCount];
+            for (int i = 0; i < PageCount; i++)
+            {
+                if (PdfiumNative.GetPageSizeByIndexF(_handle, i, out FS_SIZEF size) == 0)
+                {
+                    size.width = 612f;
+                    size.height = 792f;
+                }
+
+                int rotation = 0;
+                IntPtr page = PdfiumNative.LoadPage(_handle, i);
+                if (page != IntPtr.Zero)
+                {
+                    rotation = PdfiumNative.PageGetRotation(page) & 3;
+                    PdfiumNative.ClosePage(page);
+                }
+
+                _pages[i] = new PdfPageInfo(i, size.width, size.height, rotation, ReadPageLabel(i));
+            }
+
+            Metadata = ReadMetadata();
+        }
+        catch
+        {
+            if (_handle != IntPtr.Zero)
+            {
+                PdfiumNative.CloseDocument(_handle);
+            }
+
+            _file.Dispose();
+            throw;
+        }
+    }
+
+    public static PdfDocument Open(string path, string? password = null)
+    {
+        return new PdfDocument(path, password);
+    }
+
+    public string Path { get; }
+
+    public int PageCount { get; }
+
+    public uint Permissions { get; }
+
+    public int SecurityHandlerRevision { get; }
+
+    public bool IsEncrypted => SecurityHandlerRevision >= 0;
+
+    public IReadOnlyList<PdfPageInfo> Pages => _pages;
+
+    public PdfMetadata Metadata { get; }
+
+    internal IntPtr DocumentHandle => _handle;
+
+    internal bool IsOwnerThread => Environment.CurrentManagedThreadId == _ownerThreadId;
+
+    public IReadOnlyList<PdfOutlineNode> GetOutline()
+    {
+        EnsureOwnerThread();
+        ThrowIfDisposed();
+
+        var result = new List<PdfOutlineNode>();
+        IntPtr child = PdfiumNative.BookmarkGetFirstChild(_handle, IntPtr.Zero);
+        while (child != IntPtr.Zero)
+        {
+            result.Add(CreateOutlineNode(child));
+            child = PdfiumNative.BookmarkGetNextSibling(_handle, child);
+        }
+
+        return result;
+    }
+
+    public PdfTextPage CreateTextPage(int pageIndex)
+    {
+        EnsureOwnerThread();
+        ThrowIfDisposed();
+
+        IntPtr page = PdfiumNative.LoadPage(_handle, pageIndex);
+        if (page == IntPtr.Zero)
+        {
+            throw new PdfiumException(PdfError.Page, Path);
+        }
+
+        IntPtr text = PdfiumNative.TextLoadPage(page);
+        if (text == IntPtr.Zero)
+        {
+            PdfiumNative.ClosePage(page);
+            throw new PdfiumException(PdfError.Page, Path);
+        }
+
+        return new PdfTextPage(this, page, text);
+    }
+
+    internal IntPtr LoadPageHandle(int pageIndex)
+    {
+        EnsureOwnerThread();
+        ThrowIfDisposed();
+        return PdfiumNative.LoadPage(_handle, pageIndex);
+    }
+
+    internal static void ClosePageHandle(IntPtr page)
+    {
+        if (page != IntPtr.Zero)
+        {
+            PdfiumNative.ClosePage(page);
+        }
+    }
+
+    internal void EnsureOwnerThread()
+    {
+        if (Environment.CurrentManagedThreadId != _ownerThreadId)
+        {
+            throw new InvalidOperationException("PdfDocument instances are thread-affine; open one per worker.");
+        }
+    }
+
+    private PdfOutlineNode CreateOutlineNode(IntPtr bookmark)
+    {
+        string title = ReadText(bookmark, PdfiumNative.BookmarkGetTitle) ?? string.Empty;
+
+        int pageIndex = -1;
+        string? uri = null;
+
+        IntPtr dest = PdfiumNative.BookmarkGetDest(_handle, bookmark);
+        if (dest != IntPtr.Zero)
+        {
+            pageIndex = PdfiumNative.DestGetPageIndex(_handle, dest);
+        }
+        else
+        {
+            IntPtr action = PdfiumNative.BookmarkGetAction(bookmark);
+            if (action != IntPtr.Zero && PdfiumNative.ActionGetType(action) == 3)
+            {
+                uri = ReadUtf8(document: _handle, action);
+            }
+        }
+
+        var children = new List<PdfOutlineNode>();
+        IntPtr child = PdfiumNative.BookmarkGetFirstChild(_handle, bookmark);
+        while (child != IntPtr.Zero)
+        {
+            children.Add(CreateOutlineNode(child));
+            child = PdfiumNative.BookmarkGetNextSibling(_handle, child);
+        }
+
+        return new PdfOutlineNode(title, pageIndex, uri, children);
+    }
+
+    private string? ReadPageLabel(int index)
+    {
+        return ReadText(() => PdfiumNative.GetPageLabel(_handle, index, IntPtr.Zero, 0),
+            (buffer, length) => PdfiumNative.GetPageLabel(_handle, index, buffer, length));
+    }
+
+    private PdfMetadata ReadMetadata()
+    {
+        return new PdfMetadata(
+            ReadMeta("Title"),
+            ReadMeta("Author"),
+            ReadMeta("Subject"),
+            ReadMeta("Creator"),
+            ReadMeta("Producer"));
+    }
+
+    private string? ReadMeta(string tag)
+    {
+        return ReadText(() => PdfiumNative.GetMetaText(_handle, tag, IntPtr.Zero, 0),
+            (buffer, length) => PdfiumNative.GetMetaText(_handle, tag, buffer, length));
+    }
+
+    private static string? ReadText(Func<uint> getLength, Func<IntPtr, uint, uint> write)
+    {
+        uint required = getLength();
+        if (required <= 2 || required > 1 << 20)
+        {
+            return null;
+        }
+
+        IntPtr buffer = Marshal.AllocHGlobal((int)required);
+        try
+        {
+            uint written = write(buffer, required);
+            if (written <= 2)
+            {
+                return null;
+            }
+
+            string? value = Marshal.PtrToStringUni(buffer);
+            return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    private static string? ReadText(IntPtr handle, Func<IntPtr, IntPtr, uint, uint> getter)
+    {
+        uint required = getter(handle, IntPtr.Zero, 0);
+        if (required <= 2 || required > 1 << 20)
+        {
+            return null;
+        }
+
+        IntPtr buffer = Marshal.AllocHGlobal((int)required);
+        try
+        {
+            uint written = getter(handle, buffer, required);
+            return written <= 2 ? null : Marshal.PtrToStringUni(buffer)?.Trim();
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    private static string? ReadUtf8(IntPtr document, IntPtr action)
+    {
+        uint required = PdfiumNative.ActionGetUriPath(document, action, IntPtr.Zero, 0);
+        if (required <= 1 || required > 1 << 20)
+        {
+            return null;
+        }
+
+        IntPtr buffer = Marshal.AllocHGlobal((int)required);
+        try
+        {
+            uint written = PdfiumNative.ActionGetUriPath(document, action, buffer, required);
+            return written <= 1 ? null : Marshal.PtrToStringUTF8(buffer)?.Trim();
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    private void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        PdfiumNative.CloseDocument(_handle);
+        _file.Dispose();
+    }
+}

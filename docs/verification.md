@@ -1,0 +1,53 @@
+# PdfDesk 验证矩阵（v1）
+
+对照已批准的 [计划](file:///C:/Users/ch190006/.qoder-cn/plans/slim-grove-sandpiper.md) 与 v1 范围逐项列出证据。凡标记“真机”的项，均为当前无交互桌面环境无法自动注入的交互。
+
+## 功能
+
+| 需求 | 证据 | 状态 |
+|---|---|---|
+| 连续滚动 + 分块渲染 | 2000 页/300 MB UI 跳转末页并渲染（`samples/ui-large-300mb.png`） | 已验证 |
+| 缩放：预设 / 适应宽度 / 整页 / Ctrl+滚轮 / 400% | `ui-zoom-50.png`、`ui-fit-width.png`（152%）、`ui-fit-page.png`（61%）、`ui-ctrl-wheel.png`（100%→115%）、`ui-zoom-400.png` | 已验证 |
+| 旋转 | `ui-rotate.png`、恢复页截图（/Rotate 90 内容） | 已验证 |
+| 文本选择 + 复制 | SendInput 拖选 + 工具栏复制，剪贴板得到整页文本；Ctrl+Insert 键盘路径实测；跨页拼接集成测试 | 已验证 |
+| 全文搜索 + 高亮 + 下一处 + F3 | `ui-search.png`、`ui-search-next.png`（2/2）、`ui-search-f3.png`（1/2） | 已验证 |
+| 大纲 / 缩略图 + 跳页 | `ui-sidebar.png`（Chapter One）、`ui-thumbnails.png`、点击缩略图跳 2/2 | 已验证 |
+| 多标签 / 单实例 | `ui-multitab.png`、进程数=1、Ctrl+W 2→1 | 已验证 |
+| 最近文件菜单 | UIA 找到 `sample.pdf` 并点击 | 已验证 |
+| 记忆缩放/旋转/页码 | `ui-restore-page2.png`、`ui-restore-zoom-rotation.png`（125% + 旋转） | 已验证 |
+| 密码 PDF | 集成测试 + `ui-password-open.png`（错误保持弹窗、正确打开） | 已验证 |
+| 暗色阅读 / 应用主题 / 设置 | `ui-dark.png`、`ui-theme-dark.png`、缓存 128→64→128 落盘 | 已验证 |
+| 打开：命令行 / 最近 / 文件选择框 | 冒烟命令行打开；最近项；Ctrl+O 选择框输入路径打开新标签 | 已验证 |
+| 打开：拖放 | 真实 Explorer 拖拽 `sample-drop.pdf` 进入窗口，标签 1→2，日志 `drop received/open` | 已验证 |
+| 非嵌入中文 | SimSun + UniGB-UCS2-H 页面渲染（`window.png`），文本抽取正确 | 已验证 |
+| Ctrl+C 键盘复制 | 合成 Ctrl+C 被安全软件/系统拦截；Ctrl+Insert 与复制按钮已验证同一路径；已注册 Accelerator + KeyDown 兜底 | 已验证（Ctrl+Insert）/ 真机（Ctrl+C 键） |
+
+## 性能与安全
+
+| 指标 | 结果 |
+|---|---|
+| 冷启动（发布版） | 进程启动 → 窗口激活约 0.5–0.9 s，首帧 < 1.4 s |
+| 2000 页文档打开 | 75 ms（553 KB）/ 1745 ms（300 MB） |
+| 2000 页直接跳末页 | 缓存 112 MB，PrivateBytes 274 MB，内容正确 |
+| 滚动模拟 100 tiles | 27 ms，缓存 77/128 MB |
+| 单页像素上限 | 16000 px 硬上限（渲染 + 缩放桶双重钳制） |
+| 线程模型 | 单渲染线程（规避 PDFium 非嵌入字体并发回退失效） |
+| 崩溃处理 | startup.log / crash 日志、RegisterApplicationRestart、翻页即保存位置 |
+
+## 自动化命令
+
+```bash
+dotnet build PdfDesk.slnx
+dotnet test tests/PdfDesk.Core.Tests/PdfDesk.Core.Tests.csproj
+dotnet test tests/PdfDesk.Integration.Tests/PdfDesk.Integration.Tests.csproj
+powershell -File tools/ui-verify.ps1
+powershell -File tools/password-verify.ps1
+powershell -File tools/restore-verify.ps1
+powershell -File tools/selection-v2.ps1 -Configuration Debug
+powershell -File tools/large-doc-verify.ps1
+powershell -File tools/picker-verify.ps1
+powershell -File tools/publish.ps1
+powershell -File tools/smoke.ps1 -ExePath dist/PdfDesk-win-x64/Release/PdfDesk.exe
+```
+
+测试：19 单测 + 12 集成测试全绿。发布包：`dist/PdfDesk-win-x64-Release.zip`（约 101 MB）。

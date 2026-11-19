@@ -1,0 +1,24 @@
+<UserControl
+    x:Class="PdfDesk.App.Controls.PdfCanvasHost"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:canvas="using:Microsoft.Graphics.Canvas.UI.Xaml"
+    AutomationProperties.Name="PDF 页面视图">
+
+    <Grid>
+        <canvas:CanvasControl
+            x:Name="Canvas"
+            ClearColor="Transparent"
+            Draw="OnDraw"
+            CreateResources="OnCreateResources" />
+        <ScrollViewer
+            x:Name="Scroller"
+            Background="Transparent"
+            HorizontalScrollBarVisibility="Auto"
+            VerticalScrollBarVisibility="Auto"
+            ViewChanged="OnViewChanged"
+            SizeChanged="OnViewportSizeChanged">
+            <Border x:Name="Spacer" Background="Transparent" HorizontalAlignment="Stretch" />
+        </ScrollViewer>
+    </Grid>
+</UserControl>
