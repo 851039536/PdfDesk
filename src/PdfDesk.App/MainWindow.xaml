@@ -12,11 +12,29 @@
 
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid Padding="8,6" ColumnSpacing="6">
+        <InfoBar
+            x:Name="FileChangeBar"
+            Grid.Row="0"
+            AutomationProperties.AutomationId="FileChangeBar"
+            Closed="OnFileChangeBarClosed"
+            IsOpen="False"
+            Severity="Informational"
+            Title="文件已变更">
+            <InfoBar.ActionButton>
+                <Button
+                    AutomationProperties.AutomationId="ReloadButton"
+                    AutomationProperties.Name="重新加载文件"
+                    Click="OnReloadClick"
+                    Content="重新加载" />
+            </InfoBar.ActionButton>
+        </InfoBar>
+
+        <Grid Grid.Row="1" Padding="8,6" ColumnSpacing="6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -167,7 +185,7 @@
             </StackPanel>
         </Grid>
 
-        <Grid Grid.Row="1">
+        <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SideColumn" Width="0" />
                 <ColumnDefinition Width="*" />
@@ -270,7 +288,7 @@
             </Grid>
         </Grid>
 
-        <Border Grid.Row="2" Padding="10,5" Background="{ThemeResource LayerFillColorDefaultBrush}">
+        <Border Grid.Row="3" Padding="10,5" Background="{ThemeResource LayerFillColorDefaultBrush}">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

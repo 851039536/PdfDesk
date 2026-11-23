@@ -109,6 +109,16 @@ PDFium 官方只保证“并行处理多个文档”，不保证多线程共享�
 - 发布后必须用 `smoke.ps1 -ExePath <dist exe>` 实测，不要只以 publish 成功为准。
 - 发布版冷启动实测：进程启动 → 窗口激活约 0.87 s。
 
+## 文件变更与重载
+
+- 打开文档时记录 `(LastWriteTimeUtc, Length)` 快照；`MainWindow` 每 2 秒用 `FileInfo` 轮询一次（每标签一次 stat，成本可忽略），
+  不用 `FileSystemWatcher`：编辑器「写临时文件再改名」的替换方式会产生一串无关事件。
+- 发现变化弹出 `InfoBar`（标题「文件已变更」+ 文件名 + 重新加载按钮）；关闭提示即把当前状态记成新快照，避免每 2 秒重复弹。
+- `ReloadTabAsync`：先构造新的 view-model（沿用旧缩放/旋转/页码/滚动偏移），成功后才替换 `TabViewItem.Content`，
+  再 `oldView.Close()` → `oldDocument.Dispose()`（顺序不能反：原生文本页与 GPU 位图必须在文档关闭前释放）。
+  构造失败（文件被删/加密变了）保留旧视图并提示，加密场景走同一条密码重试循环。
+- F5 等价于点「重新加载」；关闭标签时清掉该标签的快照与待处理状态。
+
 ## 冷启动
 
 - 启动只做：App ctor → MainWindow（空态）→ Activate。

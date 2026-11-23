@@ -103,6 +103,8 @@ public sealed partial class PdfTabView : UserControl
 
     public void ScrollToPage(int pageIndex) => CanvasHost.ScrollToPage(pageIndex);
 
+    public double VerticalOffset => CanvasHost.VerticalOffset;
+
     public void SetDark(bool dark) => CanvasHost.SetDark(dark);
 
     public double CurrentZoom => ViewModel.Zoom;

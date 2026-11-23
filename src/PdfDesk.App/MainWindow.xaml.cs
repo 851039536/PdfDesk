@@ -33,6 +33,9 @@ public sealed partial class MainWindow : Window
     private DocumentTabViewModel? _sideDocument;
     private int _thumbHighlightPage = -1;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _cacheStatusTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _fileWatchTimer;
+    private readonly Dictionary<TabViewItem, (DateTime WriteUtc, long Length)> _fileStamps = new();
+    private TabViewItem? _pendingChangeTab;
 
     public MainWindow(AppStateStore store)
     {
@@ -56,10 +59,18 @@ public sealed partial class MainWindow : Window
         _cacheStatusTimer.Tick += (_, _) => UpdateCacheStatus();
         _cacheStatusTimer.Start();
 
+        // 磁盘上的 PDF 被覆盖（另存/编译产物替换）时提示重新加载，F5 手动重载。
+        _fileWatchTimer = DispatcherQueue.CreateTimer();
+        _fileWatchTimer.Interval = TimeSpan.FromSeconds(2);
+        _fileWatchTimer.Tick += (_, _) => CheckFileChanges();
+        _fileWatchTimer.Start();
+
         Closed += OnClosed;
     }
 
     private PdfTabView? ActiveView => Tabs.SelectedItem is TabViewItem { Content: PdfTabView view } ? view : null;
+
+    private static bool Diagnostics => Environment.GetEnvironmentVariable("PDFDESK_DIAG") == "1";
 
     private DocumentTabViewModel? ActiveDocument => ActiveView?.ViewModel;
 
@@ -115,6 +126,7 @@ public sealed partial class MainWindow : Window
                 Tabs.TabItems.Add(tab);
                 Tabs.SelectedItem = tab;
                 App.Log("tab added");
+                _fileStamps[tab] = StampOf(path);
                 EmptyState.Visibility = Visibility.Collapsed;
                 _store.AddRecent(path);
                 RefreshSidePane(viewModel);
@@ -271,6 +283,155 @@ public sealed partial class MainWindow : Window
     {
         DocumentTabViewModel? document = ActiveDocument;
         Title = document is null ? "PdfDesk" : $"{document.Title} — PdfDesk";
+    }
+
+    private static (DateTime WriteUtc, long Length) StampOf(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? (info.LastWriteTimeUtc, info.Length) : (DateTime.MinValue, -1);
+        }
+        catch
+        {
+            return (DateTime.MinValue, -2);
+        }
+    }
+
+    /// <summary>
+    /// Polls the open documents' file stamps. Cheap enough (a stat per tab every 2 s)
+    /// and avoids FileSystemWatcher edge cases with editors that replace files.
+    /// </summary>
+    private void CheckFileChanges()
+    {
+        if (_pendingChangeTab is not null || Tabs.TabItems.Count == 0)
+        {
+            return;
+        }
+
+        foreach (object item in Tabs.TabItems)
+        {
+            if (item is not TabViewItem tab || tab.Content is not PdfTabView view)
+            {
+                continue;
+            }
+
+            string path = view.ViewModel.FilePath;
+            if (!_fileStamps.TryGetValue(tab, out var known))
+            {
+                _fileStamps[tab] = StampOf(path);
+                continue;
+            }
+
+            var current = StampOf(path);
+            if (current == known)
+            {
+                continue;
+            }
+
+            if (Diagnostics)
+            {
+                App.Log($"file stamp changed {Path.GetFileName(path)} {known.WriteUtc:O}/{known.Length} -> {current.WriteUtc:O}/{current.Length}");
+            }
+
+            _pendingChangeTab = tab;
+            FileChangeBar.Message = $"{Path.GetFileName(path)} 已在磁盘上修改，重新加载可看到最新内容（F5）。";
+            FileChangeBar.IsOpen = true;
+            App.Log("file changed on disk: " + path);
+            return;
+        }
+    }
+
+    private void OnFileChangeBarClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        // 用户选择忽略：把当前状态记成快照，避免每 2 秒重复弹同一份文件。
+        if (_pendingChangeTab is not null && _pendingChangeTab.Content is PdfTabView view)
+        {
+            _fileStamps[_pendingChangeTab] = StampOf(view.ViewModel.FilePath);
+        }
+
+        _pendingChangeTab = null;
+    }
+
+    private void OnReloadClick(object sender, RoutedEventArgs e)
+    {
+        _ = ReloadTabAsync(_pendingChangeTab ?? Tabs.SelectedItem as TabViewItem);
+    }
+
+    /// <summary>
+    /// Rebuilds a tab in place from the file on disk, keeping zoom/rotation/position.
+    /// The old view is closed before its view-model (and PDFium document) is disposed.
+    /// </summary>
+    private async Task ReloadTabAsync(TabViewItem? tab)
+    {
+        if (tab?.Content is not PdfTabView oldView)
+        {
+            return;
+        }
+
+        DocumentTabViewModel oldDocument = oldView.ViewModel;
+        string path = oldDocument.FilePath;
+        if (!File.Exists(path))
+        {
+            await ShowMessageAsync("无法重新加载", "文件已不存在：" + path);
+            return;
+        }
+
+        var position = new ReadingPosition
+        {
+            Zoom = oldDocument.Zoom,
+            Rotation = oldDocument.UserRotation,
+            PageIndex = oldDocument.CurrentPage,
+            ScrollOffset = oldView.VerticalOffset,
+        };
+
+        string? password = oldDocument.Password;
+        while (true)
+        {
+            try
+            {
+                var viewModel = new DocumentTabViewModel(path, password, _store, position);
+                var view = new PdfTabView(viewModel);
+                view.SetDark(_store.Settings.DarkReading);
+                viewModel.DarkReading = _store.Settings.DarkReading;
+                view.ViewStateChanged += UpdateStatus;
+
+                tab.Content = view;
+                tab.Tag = viewModel;
+                tab.Header = viewModel.Title;
+
+                oldView.Close();
+                oldDocument.Dispose();
+
+                _fileStamps[tab] = StampOf(path);
+                _pendingChangeTab = null;
+                FileChangeBar.IsOpen = false;
+
+                if (ReferenceEquals(Tabs.SelectedItem, tab))
+                {
+                    RefreshSidePane(viewModel, force: true);
+                    UpdateStatus();
+                    UpdateWindowTitle();
+                }
+
+                App.Log("reloaded " + path);
+                return;
+            }
+            catch (PdfiumException ex) when (ex.IsPasswordError)
+            {
+                password = await PromptPasswordAsync(path);
+                if (password is null)
+                {
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Log("reload failed: " + ex);
+                await ShowMessageAsync("无法重新加载", ex.Message);
+                return;
+            }
+        }
     }
 
     private void OnZoomInClick(object sender, RoutedEventArgs e)
@@ -659,6 +820,7 @@ public sealed partial class MainWindow : Window
             }
         });
         AddAccelerator(VirtualKey.F11, VirtualKeyModifiers.None, ToggleFullScreen);
+        AddAccelerator(VirtualKey.F5, VirtualKeyModifiers.None, () => _ = ReloadTabAsync(Tabs.SelectedItem as TabViewItem));
     }
 
     private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -736,6 +898,13 @@ public sealed partial class MainWindow : Window
     private void CloseTab(TabViewItem tab)
     {
         Tabs.TabItems.Remove(tab);
+        _fileStamps.Remove(tab);
+        if (ReferenceEquals(_pendingChangeTab, tab))
+        {
+            _pendingChangeTab = null;
+            FileChangeBar.IsOpen = false;
+        }
+
         if (tab.Content is PdfTabView view)
         {
             view.SavePosition();
@@ -867,6 +1036,7 @@ public sealed partial class MainWindow : Window
     private void OnClosed(object sender, WindowEventArgs args)
     {
         _cacheStatusTimer?.Stop();
+        _fileWatchTimer?.Stop();
         foreach (object item in Tabs.TabItems)
         {
             if (item is TabViewItem { Content: PdfTabView view })
