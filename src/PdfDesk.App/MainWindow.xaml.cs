@@ -26,9 +26,13 @@ public sealed partial class MainWindow : Window
 {
     private readonly AppStateStore _store;
     private readonly ObservableCollection<ThumbnailItem> _thumbnails = new();
+    private static readonly Brush CurrentThumbBorderBrush = new SolidColorBrush(ColorHelper.FromArgb(255, 0, 120, 212));
     private bool _suppressZoomChanged;
     private bool _fullScreen;
     private bool _pageBoxFocused;
+    private DocumentTabViewModel? _sideDocument;
+    private int _thumbHighlightPage = -1;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _cacheStatusTimer;
 
     public MainWindow(AppStateStore store)
     {
@@ -45,6 +49,12 @@ public sealed partial class MainWindow : Window
         PageBox.LostFocus += (_, _) => _pageBoxFocused = false;
         RootLayout.KeyDown += OnRootKeyDown;
         RootLayout.PreviewKeyDown += OnRootPreviewKeyDown;
+
+        // 缓存占用单独用低频率计时器刷新，避免滚动时每帧改写状态栏。
+        _cacheStatusTimer = DispatcherQueue.CreateTimer();
+        _cacheStatusTimer.Interval = TimeSpan.FromMilliseconds(700);
+        _cacheStatusTimer.Tick += (_, _) => UpdateCacheStatus();
+        _cacheStatusTimer.Start();
 
         Closed += OnClosed;
     }
@@ -109,6 +119,7 @@ public sealed partial class MainWindow : Window
                 _store.AddRecent(path);
                 RefreshSidePane(viewModel);
                 UpdateStatus();
+                UpdateWindowTitle();
                 return;
             }
             catch (PdfiumException ex) when (ex.IsPasswordError)
@@ -253,6 +264,13 @@ public sealed partial class MainWindow : Window
         }
 
         UpdateStatus();
+        UpdateWindowTitle();
+    }
+
+    private void UpdateWindowTitle()
+    {
+        DocumentTabViewModel? document = ActiveDocument;
+        Title = document is null ? "PdfDesk" : $"{document.Title} — PdfDesk";
     }
 
     private void OnZoomInClick(object sender, RoutedEventArgs e)
@@ -302,6 +320,12 @@ public sealed partial class MainWindow : Window
     private void OnRotateClick(object sender, RoutedEventArgs e)
     {
         ActiveView?.Rotate();
+        // 旋转会改变缩略图版面，重建侧栏（缓存里同角度的图可直接复用）。
+        if (ActiveDocument is not null)
+        {
+            RefreshSidePane(ActiveDocument, force: true);
+        }
+
         UpdateStatus();
     }
 
@@ -389,7 +413,14 @@ public sealed partial class MainWindow : Window
         }
 
         item.Requested = true;
-        view.ViewModel.RequestThumbnail(item.PageIndex, source => item.Image = source);
+        ImageSource? cached = view.ViewModel.TryGetThumbnail(item.PageIndex);
+        if (cached is not null)
+        {
+            item.Image = cached;
+            return;
+        }
+
+        view.ViewModel.RequestThumbnail(item.PageIndex, ThumbnailPixelWidth(), source => item.Image = source);
     }
 
     private void OnThumbSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -402,8 +433,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void RefreshSidePane(DocumentTabViewModel document)
+    private void RefreshSidePane(DocumentTabViewModel document, bool force = false)
     {
+        // 同一份文档切标签回来时只更新高亮，不重建 2000 个条目、也不重渲染缩略图。
+        if (!force && ReferenceEquals(_sideDocument, document) && _thumbnails.Count == document.PageCount)
+        {
+            UpdateThumbHighlight(document.CurrentPage);
+            return;
+        }
+
+        _sideDocument = document;
         try
         {
             OutlineTree.ItemsSource = document.Document.GetOutline().Select(ToOutlineItem).ToList();
@@ -413,16 +452,61 @@ public sealed partial class MainWindow : Window
             OutlineTree.ItemsSource = null;
         }
 
+        _thumbHighlightPage = -1;
         _thumbnails.Clear();
         for (int i = 0; i < document.PageCount; i++)
         {
             PdfPageInfo page = document.Document.Pages[i];
-            _thumbnails.Add(new ThumbnailItem
+            var item = new ThumbnailItem
             {
                 PageIndex = i,
                 Label = page.Label ?? $"第 {i + 1} 页",
                 SizeLabel = $"{page.DisplayWidthPoints:0} × {page.DisplayHeightPoints:0} pt",
-            });
+            };
+
+            ImageSource? cached = document.TryGetThumbnail(i);
+            if (cached is not null)
+            {
+                item.Image = cached;
+                item.Requested = true;
+            }
+
+            _thumbnails.Add(item);
+        }
+
+        UpdateThumbHighlight(document.CurrentPage);
+    }
+
+    /// <summary>Thumbnails render at the size they are displayed at (88 DIP) instead of a fixed 300 px.</summary>
+    private int ThumbnailPixelWidth()
+    {
+        double scale = RootLayout.XamlRoot?.RasterizationScale ?? 1.0;
+        return (int)Math.Clamp(Math.Ceiling(88 * scale), 96, 512);
+    }
+
+    private void UpdateThumbHighlight(int pageIndex)
+    {
+        if (_thumbHighlightPage == pageIndex)
+        {
+            return;
+        }
+
+        if ((uint)_thumbHighlightPage < (uint)_thumbnails.Count)
+        {
+            _thumbnails[_thumbHighlightPage].SetCurrent(false);
+        }
+
+        _thumbHighlightPage = pageIndex;
+        if ((uint)pageIndex >= (uint)_thumbnails.Count)
+        {
+            return;
+        }
+
+        ThumbnailItem item = _thumbnails[pageIndex];
+        item.SetCurrent(true);
+        if (SidePane.Visibility == Visibility.Visible && ThumbList.Visibility == Visibility.Visible)
+        {
+            ThumbList.ScrollIntoView(item);
         }
     }
 
@@ -441,25 +525,69 @@ public sealed partial class MainWindow : Window
         DocumentTabViewModel? document = ActiveDocument;
         if (document is null)
         {
-            StatusText.Text = "就绪";
-            PageCountText.Text = string.Empty;
+            if (StatusText.Text != "就绪")
+            {
+                StatusText.Text = "就绪";
+            }
+
+            if (PageCountText.Text.Length > 0)
+            {
+                PageCountText.Text = string.Empty;
+            }
+
+            if (CacheText.Text.Length > 0)
+            {
+                CacheText.Text = string.Empty;
+            }
+
             return;
         }
 
         if (!_pageBoxFocused)
         {
-            PageBox.Text = (document.CurrentPage + 1).ToString(CultureInfo.InvariantCulture);
+            string pageText = (document.CurrentPage + 1).ToString(CultureInfo.InvariantCulture);
+            if (PageBox.Text != pageText)
+            {
+                PageBox.Text = pageText;
+            }
         }
 
-        PageCountText.Text = $"/ {document.PageCount}";
+        string countText = $"/ {document.PageCount}";
+        if (PageCountText.Text != countText)
+        {
+            PageCountText.Text = countText;
+        }
 
-        _suppressZoomChanged = true;
-        ZoomBox.SelectedIndex = FindZoomPreset(document.Zoom);
-        _suppressZoomChanged = false;
+        int preset = FindZoomPreset(document.Zoom);
+        if (ZoomBox.SelectedIndex != preset)
+        {
+            _suppressZoomChanged = true;
+            ZoomBox.SelectedIndex = preset;
+            _suppressZoomChanged = false;
+        }
 
-        StatusText.Text =
-            $"第 {document.CurrentPage + 1} / {document.PageCount} 页 · {document.Zoom * 100:0}% · " +
-            $"{document.Title} · 缓存 {document.Cache.Bytes / 1048576} MB";
+        // 滚动时每帧都写 LiveRegion 会让读屏器和布局白跑；文本没变就不赋值。
+        string status =
+            $"第 {document.CurrentPage + 1} / {document.PageCount} 页 · {document.Zoom * 100:0}% · {document.Title}";
+        if (StatusText.Text != status)
+        {
+            StatusText.Text = status;
+        }
+
+        // 缓存占用变化频繁，单独放右侧由计时器刷新。
+        UpdateCacheStatus();
+
+        UpdateThumbHighlight(document.CurrentPage);
+    }
+
+    private void UpdateCacheStatus()
+    {
+        DocumentTabViewModel? document = ActiveDocument;
+        string cacheText = document is null ? string.Empty : $"缓存 {document.Cache.Bytes / 1048576} MB";
+        if (CacheText.Text != cacheText)
+        {
+            CacheText.Text = cacheText;
+        }
     }
 
     private static int FindZoomPreset(double zoom)
@@ -493,6 +621,9 @@ public sealed partial class MainWindow : Window
         AddAccelerator(VirtualKey.Number1, VirtualKeyModifiers.Control, () => { ActiveView?.SetZoom(1.0); UpdateStatus(); });
         AddAccelerator(VirtualKey.Add, VirtualKeyModifiers.Control, () => { ActiveView?.ZoomIn(); UpdateStatus(); });
         AddAccelerator(VirtualKey.Subtract, VirtualKeyModifiers.Control, () => { ActiveView?.ZoomOut(); UpdateStatus(); });
+        // 主键盘区的 Ctrl+= / Ctrl+- 与提示文案一致（小键盘的 Add/Subtract 走上面两条）。
+        AddAccelerator((VirtualKey)0xBB, VirtualKeyModifiers.Control, () => { ActiveView?.ZoomIn(); UpdateStatus(); });
+        AddAccelerator((VirtualKey)0xBD, VirtualKeyModifiers.Control, () => { ActiveView?.ZoomOut(); UpdateStatus(); });
         AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, ToggleDark);
         AddAccelerator(VirtualKey.C, VirtualKeyModifiers.Control, () =>
         {
@@ -588,9 +719,12 @@ public sealed partial class MainWindow : Window
             EmptyState.Visibility = Visibility.Visible;
             OutlineTree.ItemsSource = null;
             _thumbnails.Clear();
+            _sideDocument = null;
+            _thumbHighlightPage = -1;
         }
 
         UpdateStatus();
+        UpdateWindowTitle();
     }
 
     private async Task<bool> EnsureXamlRootAsync()
@@ -682,9 +816,18 @@ public sealed partial class MainWindow : Window
         {
             IntPtr handle = WindowNative.GetWindowHandle(this);
             AppWindow appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(handle));
-            appWindow.Resize(new SizeInt32(
-                (int)Math.Clamp(width, 800, 5000),
-                (int)Math.Clamp(height, 600, 3500)));
+            // 恢复的尺寸可能来自更大的显示器；超出当前工作区会把状态栏顶到屏幕外。
+            RectInt32 workArea = DisplayArea
+                .GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary)
+                .WorkArea;
+            int maxWidth = Math.Max(800, workArea.Width - 24);
+            int maxHeight = Math.Max(600, workArea.Height - 24);
+            int targetWidth = (int)Math.Clamp(width, 800, maxWidth);
+            int targetHeight = (int)Math.Clamp(height, 600, maxHeight);
+            appWindow.Resize(new SizeInt32(targetWidth, targetHeight));
+            appWindow.Move(new PointInt32(
+                workArea.X + Math.Max(0, (workArea.Width - targetWidth) / 2),
+                workArea.Y + Math.Max(0, (workArea.Height - targetHeight) / 2)));
         }
         catch
         {
@@ -694,6 +837,7 @@ public sealed partial class MainWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        _cacheStatusTimer?.Stop();
         foreach (object item in Tabs.TabItems)
         {
             if (item is TabViewItem { Content: PdfTabView view })
@@ -731,6 +875,8 @@ public sealed class OutlineItem
 public sealed partial class ThumbnailItem : ObservableObject
 {
     private ImageSource? _image;
+    private Brush? _cardBorderBrush;
+    private Thickness _cardBorderThickness;
 
     public int PageIndex { get; init; }
 
@@ -744,5 +890,25 @@ public sealed partial class ThumbnailItem : ObservableObject
     {
         get => _image;
         set => SetProperty(ref _image, value);
+    }
+
+    public Brush? CardBorderBrush
+    {
+        get => _cardBorderBrush;
+        private set => SetProperty(ref _cardBorderBrush, value);
+    }
+
+    public Thickness CardBorderThickness
+    {
+        get => _cardBorderThickness;
+        private set => SetProperty(ref _cardBorderThickness, value);
+    }
+
+    public void SetCurrent(bool current)
+    {
+        CardBorderBrush = current
+            ? new SolidColorBrush(ColorHelper.FromArgb(255, 0, 120, 212))
+            : null;
+        CardBorderThickness = current ? new Thickness(2) : new Thickness(0);
     }
 }

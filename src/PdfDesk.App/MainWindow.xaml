@@ -39,6 +39,12 @@
                         <MenuFlyout x:Name="RecentFlyout" Opening="OnRecentFlyoutOpening" />
                     </Button.Flyout>
                 </Button>
+                <Border
+                    Width="1"
+                    Height="20"
+                    Margin="4,0"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource ControlStrokeColorDefaultBrush}" />
                 <Button
                     AutomationProperties.Name="缩小"
                     Click="OnZoomOutClick"
@@ -69,6 +75,12 @@
                     ToolTipService.ToolTip="放大 (Ctrl+=)">
                     <SymbolIcon Symbol="ZoomIn" />
                 </Button>
+                <Border
+                    Width="1"
+                    Height="20"
+                    Margin="4,0"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource ControlStrokeColorDefaultBrush}" />
                 <Button
                     AutomationProperties.AutomationId="RotateButton"
                     AutomationProperties.Name="旋转 90 度"
@@ -90,6 +102,12 @@
                     ToolTipService.ToolTip="搜索 (Ctrl+F)">
                     <SymbolIcon Symbol="Find" />
                 </Button>
+                <Border
+                    Width="1"
+                    Height="20"
+                    Margin="4,0"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource ControlStrokeColorDefaultBrush}" />
                 <ToggleButton
                     x:Name="SidebarToggle"
                     AutomationProperties.AutomationId="SidebarToggle"
@@ -197,15 +215,25 @@
                     SelectionChanged="OnThumbSelectionChanged"
                     Visibility="Collapsed">
                     <ListView.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel Padding="4" Orientation="Horizontal" Spacing="8">
-                                <Image Width="88" Source="{Binding Image}" />
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Label}" />
-                                    <TextBlock FontSize="11" Opacity="0.6" Text="{Binding SizeLabel}" />
-                                </StackPanel>
+                    <DataTemplate>
+                        <StackPanel Padding="4" Orientation="Horizontal" Spacing="8">
+                            <Border
+                                Background="White"
+                                BorderBrush="{Binding CardBorderBrush}"
+                                BorderThickness="{Binding CardBorderThickness}"
+                                CornerRadius="4">
+                                <Image
+                                    Width="88"
+                                    AutomationProperties.Name="{Binding Label}"
+                                    Source="{Binding Image}"
+                                    Stretch="Uniform" />
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Label}" />
+                                <TextBlock FontSize="11" Opacity="0.6" Text="{Binding SizeLabel}" />
                             </StackPanel>
-                        </DataTemplate>
+                        </StackPanel>
+                    </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
             </Grid>
@@ -242,14 +270,28 @@
             </Grid>
         </Grid>
 
-        <Border Grid.Row="2" Padding="10,4" Background="{ThemeResource LayerFillColorDefaultBrush}">
-            <TextBlock
-                x:Name="StatusText"
-                FontSize="12"
-                AutomationProperties.AutomationId="StatusText"
-                AutomationProperties.LiveSetting="Polite"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                Text="就绪" />
+        <Border Grid.Row="2" Padding="10,5" Background="{ThemeResource LayerFillColorDefaultBrush}">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    x:Name="StatusText"
+                    FontSize="12"
+                    AutomationProperties.AutomationId="StatusText"
+                    AutomationProperties.LiveSetting="Polite"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="就绪"
+                    TextTrimming="CharacterEllipsis" />
+                <TextBlock
+                    x:Name="CacheText"
+                    Grid.Column="1"
+                    FontSize="12"
+                    AutomationProperties.AutomationId="CacheText"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    Text="" />
+            </Grid>
         </Border>
     </Grid>
 </Window>

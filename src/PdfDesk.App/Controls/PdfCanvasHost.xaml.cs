@@ -23,6 +23,8 @@ public sealed partial class PdfCanvasHost : UserControl
 {
     private readonly Dictionary<TileKey, CanvasBitmap> _bitmaps = new();
     private readonly Dictionary<TileKey, ColorMatrixEffect> _effects = new();
+    private readonly Dictionary<int, (int Rotation, CanvasBitmap Bitmap)> _placeholderBitmaps = new();
+    private readonly Dictionary<int, ColorMatrixEffect> _placeholderEffects = new();
     private readonly Dictionary<int, PdfTextPage> _selectionPages = new();
     private readonly Dictionary<int, List<HighlightRect>> _selectionRectsByPage = new();
     private static readonly bool Diagnostics = Environment.GetEnvironmentVariable("PDFDESK_DIAG") == "1";
@@ -40,6 +42,7 @@ public sealed partial class PdfCanvasHost : UserControl
     private int _lastSavedPage = -1;
     private double? _pendingScrollOffset;
     private int _pendingPage = -1;
+    private double _lastDpi;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _restoreTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _wheelTimer;
     private double _wheelTargetOffset;
@@ -182,10 +185,15 @@ public sealed partial class PdfCanvasHost : UserControl
 
         _dark = dark;
         DisposeEffects();
+        DisposePlaceholders();
         Canvas.Invalidate();
     }
 
-    public void ScrollToPage(int pageIndex)
+    /// <summary>
+    /// Scrolls so a page is visible. <paramref name="offsetInPageDip"/> positions a
+    /// specific line (search hit) a third of the way down instead of at the page top.
+    /// </summary>
+    public void ScrollToPage(int pageIndex, double offsetInPageDip = 0)
     {
         if (_viewModel is null || _viewModel.PageCount == 0)
         {
@@ -194,8 +202,11 @@ public sealed partial class PdfCanvasHost : UserControl
 
         pageIndex = Math.Clamp(pageIndex, 0, _viewModel.PageCount - 1);
         PageRect rect = _viewModel.Layout.GetPageRect(pageIndex);
+        double target = offsetInPageDip > 0
+            ? Math.Max(0, rect.Top + offsetInPageDip - Math.Min(Canvas.ActualHeight * 0.3, 160))
+            : Math.Max(0, rect.Top - 8);
         StopWheelAnimation();
-        Scroller.ChangeView(null, Math.Max(0, rect.Top - 8), null, disableAnimation: false);
+        Scroller.ChangeView(null, target, null, disableAnimation: false);
         _viewModel.SetCurrentPage(pageIndex);
         RequestTiles();
         Canvas.Invalidate();
@@ -247,6 +258,12 @@ public sealed partial class PdfCanvasHost : UserControl
 
     public void CopySelection()
     {
+        // 拖选过程中只重建高亮矩形，文本到松手/复制时才拼接。
+        if (string.IsNullOrEmpty(_selectionText) && _anchorPage >= 0 && _selectionTargetPage >= 0)
+        {
+            ApplySelection(rebuildText: true);
+        }
+
         if (string.IsNullOrEmpty(_selectionText))
         {
             Diag("copy skipped: empty selection");
@@ -431,6 +448,7 @@ public sealed partial class PdfCanvasHost : UserControl
         }
 
         EnsureSelectionCurrent();
+        TrackDpi(sender.Dpi);
 
         Color background = _dark ? Color.FromArgb(255, 30, 30, 30) : Color.FromArgb(255, 238, 238, 238);
         Color pageColor = _dark ? Color.FromArgb(255, 24, 24, 24) : Colors.White;
@@ -463,6 +481,7 @@ public sealed partial class PdfCanvasHost : UserControl
         }
 
         var visibleKeys = new HashSet<TileKey>();
+        var visiblePages = new HashSet<int>();
         for (int pageIndex = first; pageIndex <= last; pageIndex++)
         {
             PageRect rect = viewModel.Layout.GetPageRect(pageIndex);
@@ -474,8 +493,10 @@ public sealed partial class PdfCanvasHost : UserControl
                 continue;
             }
 
-            session.FillRectangle(new Rect(pageLeft, pageTop, rect.Width, rect.Height), pageColor);
-            session.DrawRectangle(new Rect(pageLeft, pageTop, rect.Width, rect.Height), borderColor, 1f);
+            visiblePages.Add(pageIndex);
+            var pageBounds = new Rect(pageLeft, pageTop, rect.Width, rect.Height);
+            DrawPageShadow(session, pageBounds, _dark);
+            session.FillRectangle(pageBounds, pageColor);
 
             PdfPageInfo info = viewModel.Document.Pages[pageIndex];
             int rotation = (info.Rotation + viewModel.UserRotation) & 3;
@@ -483,6 +504,9 @@ public sealed partial class PdfCanvasHost : UserControl
                 info.WidthPoints,
                 info.HeightPoints,
                 viewModel.UserRotation);
+            // 高清瓦片往往要几十毫秒才到，先铺整页低清图，缩放/旋转/首次打开都不会看到白页。
+            DrawPlaceholder(session, viewModel, pageIndex, rotation, pageBounds);
+
             int columns = Math.Max(1, (int)Math.Ceiling(rotatedWidth * bucketScale / TileRenderer.TileSize));
             int rows = Math.Max(1, (int)Math.Ceiling(rotatedHeight * bucketScale / TileRenderer.TileSize));
 
@@ -554,9 +578,178 @@ public sealed partial class PdfCanvasHost : UserControl
                         Color.FromArgb(110, 0, 120, 215));
                 }
             }
+
+            // 边框最后画，否则会被瓦片压住半个像素。
+            session.DrawRectangle(pageBounds, borderColor, 1f);
         }
 
-        PruneBitmaps(visibleKeys);
+        PruneBitmaps(visibleKeys, visiblePages);
+    }
+
+    /// <summary>
+    /// A page's soft drop shadow. Three expanding rectangles with decaying alpha are
+    /// cheap enough to run per frame and stop pages from floating on the backdrop.
+    /// </summary>
+    private static void DrawPageShadow(CanvasDrawingSession session, Rect page, bool dark)
+    {
+        int baseAlpha = dark ? 52 : 24;
+        for (int spread = 3; spread >= 1; spread--)
+        {
+            byte alpha = (byte)(baseAlpha / spread);
+            session.FillRectangle(
+                new Rect(page.X - spread, page.Y + 2, page.Width + spread * 2, page.Height + spread),
+                Color.FromArgb(alpha, 0, 0, 0));
+        }
+    }
+
+    /// <summary>
+    /// Paints the cached whole-page low-resolution image under the sharp tiles.
+    /// Missing tiles then show blurry-but-readable content instead of white.
+    /// </summary>
+    private void DrawPlaceholder(
+        CanvasDrawingSession session,
+        DocumentTabViewModel viewModel,
+        int pageIndex,
+        int rotation,
+        Rect pageBounds)
+    {
+        if (_placeholderBitmaps.TryGetValue(pageIndex, out var entry) && entry.Rotation != rotation)
+        {
+            DisposePlaceholder(pageIndex);
+        }
+
+        if (!_placeholderBitmaps.TryGetValue(pageIndex, out entry))
+        {
+            TilePixels? pixels = viewModel.TryGetPlaceholder(pageIndex, out int keyRotation);
+            if (pixels is null || keyRotation != rotation)
+            {
+                return;
+            }
+
+            try
+            {
+                entry = (rotation, CanvasBitmap.CreateFromBytes(
+                    Canvas,
+                    pixels.Buffer,
+                    pixels.Width,
+                    pixels.Height,
+                    DirectXPixelFormat.B8G8R8A8UIntNormalized,
+                    96f,
+                    CanvasAlphaMode.Premultiplied));
+                _placeholderBitmaps[pageIndex] = entry;
+            }
+            catch (Exception ex)
+            {
+                App.Log($"placeholder upload failed page={pageIndex}: {ex.Message}");
+                return;
+            }
+        }
+
+        float scaleX = (float)(pageBounds.Width / Math.Max(1, entry.Bitmap.SizeInPixels.Width));
+        float scaleY = (float)(pageBounds.Height / Math.Max(1, entry.Bitmap.SizeInPixels.Height));
+        Matrix3x2 previous = session.Transform;
+        session.Transform =
+            Matrix3x2.CreateScale(scaleX, scaleY) *
+            Matrix3x2.CreateTranslation((float)pageBounds.X, (float)pageBounds.Y);
+        if (_dark)
+        {
+            session.DrawImage(GetPlaceholderEffect(pageIndex, entry.Bitmap), 0f, 0f);
+        }
+        else
+        {
+            session.DrawImage(entry.Bitmap, 0f, 0f);
+        }
+
+        session.Transform = previous;
+    }
+
+    private ColorMatrixEffect GetPlaceholderEffect(int pageIndex, CanvasBitmap bitmap)
+    {
+        if (_placeholderEffects.TryGetValue(pageIndex, out ColorMatrixEffect? effect))
+        {
+            return effect;
+        }
+
+        effect = new ColorMatrixEffect
+        {
+            Source = bitmap,
+            ColorMatrix = new Matrix5x4
+            {
+                M11 = -0.9f,
+                M22 = -0.9f,
+                M33 = -0.9f,
+                M44 = 1f,
+                M51 = 0.95f,
+                M52 = 0.95f,
+                M53 = 0.95f,
+                M54 = 0f,
+            },
+        };
+        _placeholderEffects[pageIndex] = effect;
+        return effect;
+    }
+
+    private void DisposePlaceholder(int pageIndex)
+    {
+        if (_placeholderBitmaps.Remove(pageIndex, out var entry))
+        {
+            entry.Bitmap.Dispose();
+        }
+
+        if (_placeholderEffects.Remove(pageIndex, out ColorMatrixEffect? effect))
+        {
+            effect.Dispose();
+        }
+    }
+
+    private void DisposePlaceholders()
+    {
+        foreach (var entry in _placeholderBitmaps.Values)
+        {
+            entry.Bitmap.Dispose();
+        }
+
+        _placeholderBitmaps.Clear();
+        foreach (ColorMatrixEffect effect in _placeholderEffects.Values)
+        {
+            effect.Dispose();
+        }
+
+        _placeholderEffects.Clear();
+    }
+
+    /// <summary>
+    /// Win2D rebuilds its swap chain when the rasterization scale changes (moving the
+    /// window to a display with another DPI). DIP sizes stay identical there, so
+    /// SizeChanged never fires and no new tiles would be requested — the page used to
+    /// go blank until the user scrolled. Re-schedule tiles when the DPI moves.
+    /// </summary>
+    private void TrackDpi(double dpi)
+    {
+        if (dpi <= 0)
+        {
+            return;
+        }
+
+        if (_lastDpi <= 0)
+        {
+            _lastDpi = dpi;
+            return;
+        }
+
+        if (Math.Abs(dpi - _lastDpi) < 0.5)
+        {
+            return;
+        }
+
+        _lastDpi = dpi;
+        App.Log($"canvas dpi changed to {dpi:0.#}, re-requesting tiles");
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            DisposeGpuResources();
+            RequestTiles();
+            Canvas.Invalidate();
+        });
     }
 
     private void UploadTile(TileKey key, TilePixels pixels)
@@ -606,12 +799,25 @@ public sealed partial class PdfCanvasHost : UserControl
         return effect;
     }
 
-    private void PruneBitmaps(HashSet<TileKey>? visibleKeys)
+    private void PruneBitmaps(HashSet<TileKey>? visibleKeys, HashSet<int>? visiblePages = null)
     {
         List<TileKey> stale = _bitmaps.Keys.Where(k => visibleKeys is null || !visibleKeys.Contains(k)).ToList();
         foreach (TileKey key in stale)
         {
             DisposeTile(key);
+        }
+
+        if (visiblePages is null)
+        {
+            DisposePlaceholders();
+        }
+        else
+        {
+            List<int> stalePages = _placeholderBitmaps.Keys.Where(p => !visiblePages.Contains(p)).ToList();
+            foreach (int pageIndex in stalePages)
+            {
+                DisposePlaceholder(pageIndex);
+            }
         }
 
         if (_effects.Count > _bitmaps.Count * 2)
@@ -646,6 +852,7 @@ public sealed partial class PdfCanvasHost : UserControl
     private void DisposeGpuResources()
     {
         DisposeEffects();
+        DisposePlaceholders();
         foreach (CanvasBitmap bitmap in _bitmaps.Values)
         {
             bitmap.Dispose();
@@ -818,6 +1025,8 @@ public sealed partial class PdfCanvasHost : UserControl
         Diag($"pointer release at={e.GetCurrentPoint(Scroller).Position.X:0},{e.GetCurrentPoint(Scroller).Position.Y:0}");
         _selecting = false;
         Scroller.ReleasePointerCapture(e.Pointer);
+        // 松手后才生成选区文本（工具栏/Ctrl+C 直接可用）。
+        ApplySelection(rebuildText: true);
         e.Handled = true;
     }
 
@@ -830,7 +1039,8 @@ public sealed partial class PdfCanvasHost : UserControl
 
         _selectionTargetPage = targetPage;
         _selectionTargetIndex = targetIndex;
-        ApplySelection(rebuildText: true);
+        // 拖选期间每个 pointer move 都拼全文会跨原生调用跑 O(字符) 次，长选区直接掉帧。
+        ApplySelection(rebuildText: false);
         Canvas.Invalidate();
     }
 

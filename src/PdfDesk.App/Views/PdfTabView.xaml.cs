@@ -39,7 +39,14 @@ public sealed partial class PdfTabView : UserControl
 
     private void OnSearchHitActivated(SearchHit hit)
     {
-        CanvasHost.ScrollToPage(hit.PageIndex);
+        ScrollToHit(hit);
+    }
+
+    /// <summary>Jumps to a hit and lands the matched line in view instead of the page top.</summary>
+    private void ScrollToHit(SearchHit hit)
+    {
+        double offset = ViewModel.GetCharOffsetInPage(hit.PageIndex, hit.CharIndex);
+        CanvasHost.ScrollToPage(hit.PageIndex, offset);
     }
 
     public void ToggleSearch()
@@ -68,7 +75,7 @@ public sealed partial class PdfTabView : UserControl
             return;
         }
 
-        CanvasHost.ScrollToPage(hit.PageIndex);
+        ScrollToHit(hit);
         SearchStatus.Text = $"{ViewModel.CurrentHitIndex + 1}/{ViewModel.SearchHits.Count} · 第 {hit.PageIndex + 1} 页";
     }
 
@@ -151,7 +158,7 @@ public sealed partial class PdfTabView : UserControl
             }
 
             SearchStatus.Text = $"{ViewModel.CurrentHitIndex + 1}/{hits.Count} · 第 {hits[0].PageIndex + 1} 页";
-            CanvasHost.ScrollToPage(hits[0].PageIndex);
+            ScrollToHit(hits[0]);
         }
         catch (OperationCanceledException)
         {

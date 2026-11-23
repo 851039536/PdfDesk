@@ -21,6 +21,9 @@ public readonly record struct TileRequest(
 
 public static class RenderPriority
 {
+    /// <summary>Whole-page low-resolution stand-in, always served before sharp tiles.</summary>
+    public const int Placeholder = -1;
+
     public const int VisibleTile = 0;
     public const int VisiblePageRemainder = 1;
     public const int AdjacentPage = 2;

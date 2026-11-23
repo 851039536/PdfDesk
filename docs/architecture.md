@@ -13,6 +13,8 @@
 1. `PageLayoutEngine` 根据页面显示尺寸、用户旋转、缩放计算每页 DIP 位置与总高度。
 2. `DocumentTabViewModel.UpdateViewport` 只对可见页（含上下各一页预取）生成 `TileKey`：
    `(page, scaleBucket, rotationQuarter, tileX, tileY)`，比例按 1/1024 精度分桶（`ZoomMath.BucketUnitsPerScale`）。
+   同时为每个可见页排一个**整页低清占位**（1×1 瓦片、比例缩到 512² 内、`RenderPriority.Placeholder = -1` 优先出队）；
+   它不随缩放变化，只在旋转后重算，画布把它铺在页面底色之上、高清瓦片之下。
 3. `RenderQueue` 按优先级出队（可见 0 > 可见页剩余 1 > 邻页 2 > 缩略图 3 > 预取 4）。
 4. 每个 worker 持有独立 `PdfDocument` 与 `TileRenderer`（页句柄 LRU 8）。
 5. 瓦片渲染：512×512 BGRA，白底，`FPDF_RenderPageBitmap(bitmap, page, -tileX*512, -tileY*512, fullW, fullH, userRotation, flags)`。
@@ -72,6 +74,8 @@ PDFium 官方只保证“并行处理多个文档”，不保证多线程共享�
 - 状态栏与搜索状态使用 `AutomationProperties.LiveSetting=Polite`；工具栏、页码框、标签页、画布均补充 AutomationId/Name。
 - 拖放已实现 `AllowDrop` + `OnDrop`，但本环境的 OLE 拖源无法稳定模拟（DoDragDrop 阻塞），需真机复核；Drop 时会写 `drop received/open` 到 `startup.log`。
 - `CanvasControl.Draw` 在尺寸为 0 时不会触发；排障先看 `startup.log` 中的画布尺寸。
+- **跨显示器 DPI 变化不会触发 `SizeChanged`**（DIP 尺寸不变），但 Win2D 会按新 Dpi 重绘。`PdfCanvasHost.TrackDpi` 在 `OnDraw` 里比较 Dpi，变化时先 `DisposeGpuResources` 再 `RequestTiles`；去掉这段会让页面在换屏后整页空白直到用户滚动。
+- 低清占位与瓦片共用同一个 `TileCache`：占位键的桶比例极小，小页时可能与真实瓦片键重合（此时像素本就相同），因此不需要第二个缓存；占位随可见页剪枝，切页即释放 GPU 位图。
 
 ## 发布打包
 

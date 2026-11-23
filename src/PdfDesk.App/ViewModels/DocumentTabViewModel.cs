@@ -32,6 +32,7 @@ public sealed record SearchHit(int PageIndex, int CharIndex, int CharCount, stri
 public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
 {
     private const int MaxRejectedTiles = 4096;
+    private const int MaxCachedThumbnails = 400;
 
     private readonly string _path;
     private readonly string? _password;
@@ -40,8 +41,10 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
     private readonly HashSet<TileKey> _pending = new();
     private readonly HashSet<TileKey> _rejected = new();
     private readonly object _pendingGate = new();
-    private readonly BlockingCollection<(int PageIndex, int Rotation, Action<ImageSource> Ready)> _thumbnailQueue = new();
+    private readonly BlockingCollection<(int PageIndex, int Rotation, int TargetPixels, Action<ImageSource> Ready)> _thumbnailQueue = new();
     private readonly CancellationTokenSource _thumbnailCts = new();
+    private readonly Dictionary<(int Page, int Rotation), ImageSource> _thumbCache = new();
+    private readonly Queue<(int Page, int Rotation)> _thumbOrder = new();
     private readonly Dictionary<int, (int Version, double UnitsPerPoint, List<HighlightRect> Rects)> _highlightCache = new();
     private readonly object _thumbnailGate = new();
     private readonly List<SearchHit> _searchHits = new();
@@ -180,6 +183,12 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
             int endRow = Math.Clamp((int)Math.Floor(Math.Max(0, viewportHeightDip - pageTopInView) / dipPerTile), 0, rows - 1);
 
             bool adjacent = pageIndex < first || pageIndex > last;
+            if (!adjacent)
+            {
+                // 低清整页先到位：首次打开、缩放、旋转后先看到模糊内容，而不是白页。
+                EnsurePlaceholder(pageIndex);
+            }
+
             int priority = adjacent ? RenderPriority.AdjacentPage : RenderPriority.VisibleTile;
 
             for (int row = startRow; row <= endRow; row++)
@@ -222,6 +231,101 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         return Math.Clamp(bucket, 1, Math.Max(1, Math.Min(ZoomMath.MaxScaleBucket, cap)));
     }
 
+    /// <summary>
+    /// Key of the whole-page low-resolution stand-in: a 1×1 tile grid whose scale
+    /// fits the rotated page inside a single 512² tile. Independent of zoom, so it
+    /// survives zoom changes and is only rebuilt when the rotation changes.
+    /// </summary>
+    private TileKey GetPlaceholderKey(int pageIndex)
+    {
+        PdfPageInfo info = Document.Pages[pageIndex];
+        (double width, double height) = PageTransform.RotatedSize(
+            info.WidthPoints,
+            info.HeightPoints,
+            UserRotation);
+        double longest = Math.Max(1.0, Math.Max(width, height));
+        int rotation = (info.Rotation + UserRotation) & 3;
+        int bucket = ZoomMath.ScaleBucket(TileRenderer.TileSize / longest);
+        return new TileKey(pageIndex, bucket, rotation, 0, 0);
+    }
+
+    public void EnsurePlaceholder(int pageIndex)
+    {
+        if (_disposed || (uint)pageIndex >= (uint)PageCount)
+        {
+            return;
+        }
+
+        TileKey key = GetPlaceholderKey(pageIndex);
+        if (Cache.Contains(key))
+        {
+            return;
+        }
+
+        lock (_pendingGate)
+        {
+            if (_rejected.Contains(key) || !_pending.Add(key))
+            {
+                return;
+            }
+        }
+
+        Scheduler.Enqueue(new TileRequest(key, UserRotation, RenderPriority.Placeholder, Scheduler.Generation));
+    }
+
+    /// <summary>Cached low-resolution page image for the current rotation, if already rendered.</summary>
+    public TilePixels? TryGetPlaceholder(int pageIndex, out int rotationQuarter)
+    {
+        rotationQuarter = 0;
+        if (_disposed || (uint)pageIndex >= (uint)PageCount)
+        {
+            return null;
+        }
+
+        TileKey key = GetPlaceholderKey(pageIndex);
+        rotationQuarter = key.RotationQuarter;
+        return Cache.TryGet(key, out TilePixels pixels) ? pixels : null;
+    }
+
+    /// <summary>Vertical offset (DIP, from the page top) of a character, used to land search hits on the right line.</summary>
+    public double GetCharOffsetInPage(int pageIndex, int charIndex)
+    {
+        if (_disposed || (uint)pageIndex >= (uint)PageCount)
+        {
+            return 0;
+        }
+
+        try
+        {
+            using PdfTextPage textPage = Document.CreateTextPage(pageIndex);
+            if (textPage.CharCount == 0)
+            {
+                return 0;
+            }
+
+            PdfCharBox box = textPage.GetCharBox(Math.Clamp(charIndex, 0, textPage.CharCount - 1));
+            if (box.IsEmpty)
+            {
+                return 0;
+            }
+
+            PdfPageInfo info = Document.Pages[pageIndex];
+            int rotation = (info.Rotation + UserRotation) & 3;
+            (_, double y) = PageTransform.PageToView(
+                box.Left,
+                box.Top,
+                info.RawWidthPoints,
+                info.RawHeightPoints,
+                rotation,
+                Layout.UnitsPerPoint);
+            return y;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
     public void SetZoom(double zoom)
     {
         zoom = ZoomMath.Clamp(zoom);
@@ -240,6 +344,8 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
     {
         UserRotation = (UserRotation + 1) & 3;
         Layout.Configure(Zoom, UserRotation);
+        // 缩略图按旋转后的版面渲染，缓存键含旋转角度，换角度后旧图直接作废。
+        ClearThumbnailCache();
         InvalidateTiles();
         LayoutChanged?.Invoke();
     }
@@ -362,17 +468,48 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         return rects;
     }
 
-    public void RequestThumbnail(int pageIndex, Action<ImageSource> onReady)
+    public void RequestThumbnail(int pageIndex, int targetPixels, Action<ImageSource> onReady)
     {
         EnsureThumbnailThread();
         try
         {
-            _thumbnailQueue.Add((pageIndex, UserRotation, onReady));
+            _thumbnailQueue.Add((pageIndex, UserRotation, Math.Clamp(targetPixels, 64, TileRenderer.TileSize), onReady));
         }
         catch (InvalidOperationException)
         {
             // Queue was completed during shutdown.
         }
+    }
+
+    /// <summary>
+    /// Thumbnails already rendered for this document and rotation. Lets the side
+    /// pane rebuild instantly on tab switches instead of re-rendering every page.
+    /// </summary>
+    public ImageSource? TryGetThumbnail(int pageIndex)
+    {
+        return _thumbCache.TryGetValue((pageIndex, UserRotation), out ImageSource? image) ? image : null;
+    }
+
+    private void CacheThumbnail(int pageIndex, int rotation, ImageSource image)
+    {
+        var key = (pageIndex, rotation);
+        if (_thumbCache.ContainsKey(key))
+        {
+            return;
+        }
+
+        _thumbCache[key] = image;
+        _thumbOrder.Enqueue(key);
+        while (_thumbOrder.Count > MaxCachedThumbnails)
+        {
+            _thumbCache.Remove(_thumbOrder.Dequeue());
+        }
+    }
+
+    private void ClearThumbnailCache()
+    {
+        _thumbCache.Clear();
+        _thumbOrder.Clear();
     }
 
     public void SavePosition(double scrollOffset)
@@ -450,13 +587,13 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
             using PdfDocument document = PdfDocument.Open(_path, _password);
             using var renderer = new TileRenderer();
 
-            foreach ((int pageIndex, int userRotation, Action<ImageSource> ready) in _thumbnailQueue.GetConsumingEnumerable(_thumbnailCts.Token))
+            foreach ((int pageIndex, int userRotation, int targetPixels, Action<ImageSource> ready) in _thumbnailQueue.GetConsumingEnumerable(_thumbnailCts.Token))
             {
                 try
                 {
                     PdfPageInfo info = document.Pages[pageIndex];
                     double displayWidth = PageTransform.RotatedSize(info.WidthPoints, info.HeightPoints, userRotation).Width;
-                    int bucket = ZoomMath.ScaleBucket(300.0 / Math.Max(1.0, displayWidth));
+                    int bucket = ZoomMath.ScaleBucket(targetPixels / Math.Max(1.0, displayWidth));
                     var request = new TileRequest(
                         new TileKey(pageIndex, bucket, (info.Rotation + userRotation) & 3, 0, 0),
                         0,
@@ -480,6 +617,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
                             }
 
                             bitmap.Invalidate();
+                            CacheThumbnail(pageIndex, userRotation, bitmap);
                             ready(bitmap);
                         }
                         catch
