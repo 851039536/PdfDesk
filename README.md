@@ -10,7 +10,7 @@ Windows 高性能 PDF 阅读器：.NET 10 + WinUI 3 + PDFium + Win2D。
 - 滚轮带缓动的平滑滚动（约 200 ms 到位，不叠加系统分步滚动），Ctrl+滚轮锚点缩放不受影响
 - 缩放（适应宽度、整页、25%–400%、Ctrl+滚轮锚点缩放）、旋转、水平/垂直滚动
 - 多标签、拖放/文件对话框/命令行打开、单实例转发、最近文件菜单
-- 文本选择与复制（跨页选择输出按阅读顺序；双击选词、Shift+点击扩展、Ctrl+A 全选；Ctrl+C 或工具栏复制按钮）
+- 文本选择与复制（跨页选择输出按阅读顺序；双击选词、Shift+点击扩展、Ctrl+A 全选、拖到视口边缘自动滚动；Ctrl+C 或工具栏复制按钮）
 - 链接跳转（页内 /GoTo 与外部 URI；悬停高亮 + 手型光标，单击跳转）
 - 文件变更检测：磁盘上的 PDF 被替换时弹出提示，可一键重新加载（F5 也可），保留缩放/旋转/页码
 - 全文搜索（Ctrl+F；Enter 搜索/下一处、F3 上/下一处；区分大小写与全词匹配；结果列表点击跳转、命中定位到行；搜索中显示页进度）
@@ -68,6 +68,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\register-file-associat
 - `tools/selection-v2.ps1`：SendInput 鼠标拖选 + 工具栏复制按钮 + 剪贴板校验（已验证复制整页文本）。
 - `tools/link-verify.ps1`：生成带链接注释的样例，点击页内链接验证跳页，并用 Ctrl+A/Ctrl+Insert 校验全选复制。
 - `tools/reload-verify.ps1`：打开 2 页 PDF 后在磁盘上换成 3 页版本，验证「文件已变更」提示、点击重新加载后页码变 3。
+- `tools/autoscroll-verify.ps1`：拖选到视口底边并保持，验证边缘自动滚动把选区延伸到第 2 页。
 - `tools/password-verify.ps1`：加密 PDF 密码框（错误密码保持弹窗、正确密码打开）。
 - `tools/picker-verify.ps1`：Ctrl+O 文件选择框，前台化后输入路径并打开为新标签。
 - `tools/publish.ps1`：自包含发布 + zip。
@@ -77,6 +78,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\register-file-associat
 ```bash
 dotnet run --project tools/PdfDesk.Bench -- --make-sample samples/sample.pdf
 dotnet run --project tools/PdfDesk.Bench -- --make-large samples/large-2000.pdf 2000
+dotnet run --project tools/PdfDesk.Bench -- --make-vector samples/vector-4000.pdf 4000
+```
+
+渲染路线对比（逐瓦片 vs 整页+切块）：
+
+```bash
+dotnet run --project tools/PdfDesk.Bench -- --tile-bench samples/vector-4000.pdf 2048
 ```
 
 ## 实测结果

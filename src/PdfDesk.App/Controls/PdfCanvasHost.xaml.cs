@@ -62,6 +62,10 @@ public sealed partial class PdfCanvasHost : UserControl
     private double _lastDpi;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _restoreTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _wheelTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _autoScrollTimer;
+    private double _autoScrollDelta;
+    private int _autoScrollTicks;
+    private Point _lastPointerPosition;
     private double _wheelTargetOffset;
     private bool _wheelAnimating;
 
@@ -74,7 +78,11 @@ public sealed partial class PdfCanvasHost : UserControl
         Scroller.PointerMoved += OnPointerMoved;
         Scroller.PointerReleased += OnPointerReleased;
         Scroller.DoubleTapped += OnDoubleTapped;
-        Scroller.PointerCaptureLost += (_, _) => _selecting = false;
+        Scroller.PointerCaptureLost += (_, _) =>
+        {
+            _selecting = false;
+            StopEdgeAutoScroll();
+        };
         Canvas.Loaded += (_, _) =>
         {
             ApplyPendingRestore();
@@ -131,6 +139,7 @@ public sealed partial class PdfCanvasHost : UserControl
     public void Close()
     {
         StopWheelAnimation();
+        StopEdgeAutoScroll();
         _restoreTimer?.Stop();
         ClearSelection();
         DisposeGpuResources();
@@ -1061,6 +1070,7 @@ public sealed partial class PdfCanvasHost : UserControl
         }
 
         Point position = e.GetCurrentPoint(Scroller).Position;
+        _lastPointerPosition = position;
 
         if (!_selecting)
         {
@@ -1077,8 +1087,12 @@ public sealed partial class PdfCanvasHost : UserControl
         Diag($"pointer move at={position.X:0},{position.Y:0}");
         if (!TryGetPagePoint(position, out int pageIndex, out double pageX, out double pageY))
         {
+            // 拖到页面外（上下留白或视口边缘）：先按边缘自动滚动，选区在滚动中继续延伸。
+            UpdateEdgeAutoScroll(position);
             return;
         }
+
+        UpdateEdgeAutoScroll(position);
 
         PdfTextPage? textPage = GetSelectionTextPage(pageIndex);
         if (textPage is null || textPage.CharCount == 0)
@@ -1119,6 +1133,7 @@ public sealed partial class PdfCanvasHost : UserControl
 
         Diag($"pointer release at={position.X:0},{position.Y:0}");
         _selecting = false;
+        StopEdgeAutoScroll();
         Scroller.ReleasePointerCapture(e.Pointer);
         // 松手后才生成选区文本（工具栏/Ctrl+C 直接可用）。
         ApplySelection(rebuildText: true);
@@ -1168,6 +1183,105 @@ public sealed partial class PdfCanvasHost : UserControl
         Canvas.Invalidate();
         Diag($"double tap word page={pageIndex} start={start} count={count}");
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// While dragging a selection near the top/bottom edge, scroll continuously so the
+    /// selection can extend past the viewport (SumatraPDF / PDF.js behave the same).
+    /// </summary>
+    private void UpdateEdgeAutoScroll(Point position)
+    {
+        const double edgeMargin = 28;
+        const double maxStepPerTick = 24;
+
+        _lastPointerPosition = position;
+        double viewportHeight = Canvas.ActualHeight;
+        double delta = 0;
+        if (position.Y < edgeMargin)
+        {
+            delta = -Math.Min(maxStepPerTick, edgeMargin - position.Y);
+        }
+        else if (position.Y > viewportHeight - edgeMargin)
+        {
+            delta = Math.Min(maxStepPerTick, position.Y - (viewportHeight - edgeMargin));
+        }
+
+        if (Math.Abs(delta) < 0.5)
+        {
+            StopEdgeAutoScroll();
+            return;
+        }
+
+        // 指针停在边缘时 WinUI 会因为内容滚动不断补发 PointerMoved；
+        // 每次重复 Start() 会把计时器相位重置，永远等不到 20 ms，所以只在必要时启动。
+        if (Math.Abs(_autoScrollDelta - delta) < 0.1 && _autoScrollTimer?.IsRunning == true)
+        {
+            return;
+        }
+
+        _autoScrollDelta = delta;
+        if (_autoScrollTimer is null)
+        {
+            _autoScrollTimer = DispatcherQueue.CreateTimer();
+            _autoScrollTimer.Interval = TimeSpan.FromMilliseconds(20);
+            _autoScrollTimer.Tick += (_, _) => TickEdgeAutoScroll();
+        }
+
+        Diag($"autoscroll y={position.Y:0} viewport={viewportHeight:0} delta={delta:0}");
+        if (!_autoScrollTimer.IsRunning)
+        {
+            _autoScrollTimer.Start();
+        }
+    }
+
+    private void TickEdgeAutoScroll()
+    {
+        _autoScrollTicks++;
+        if (_viewModel is null || !_selecting || Math.Abs(_autoScrollDelta) < 0.5)
+        {
+            StopEdgeAutoScroll();
+            return;
+        }
+
+        double current = Scroller.VerticalOffset;
+        double target = Math.Clamp(current + _autoScrollDelta, 0, Math.Max(0, Scroller.ScrollableHeight));
+        if (_autoScrollTicks % 20 == 0)
+        {
+            Diag($"autoscroll tick cur={current:0} target={target:0} max={Scroller.ScrollableHeight:0} delta={_autoScrollDelta:0}");
+        }
+
+        if (Math.Abs(target - current) < 0.5)
+        {
+            return;
+        }
+
+        Scroller.ChangeView(null, target, null, disableAnimation: true);
+
+        // 滚动后指针下的文档位置变了，选区目标跟着走（文本仍然只在松手时拼接）。
+        if (!TryGetPagePoint(_lastPointerPosition, out int pageIndex, out double pageX, out double pageY))
+        {
+            return;
+        }
+
+        PdfTextPage? textPage = GetSelectionTextPage(pageIndex);
+        if (textPage is null || textPage.CharCount == 0)
+        {
+            return;
+        }
+
+        int index = textPage.GetCharIndexAt(pageX, pageY);
+        if (index < 0)
+        {
+            index = pageY < 0 ? 0 : textPage.CharCount - 1;
+        }
+
+        UpdateSelection(pageIndex, Math.Clamp(index, 0, textPage.CharCount - 1));
+    }
+
+    private void StopEdgeAutoScroll()
+    {
+        _autoScrollDelta = 0;
+        _autoScrollTimer?.Stop();
     }
 
     /// <summary>Selects the whole document (capped to the selection page limit).</summary>

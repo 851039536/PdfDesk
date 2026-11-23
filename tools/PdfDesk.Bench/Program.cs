@@ -35,6 +35,20 @@ internal static class Program
             return 0;
         }
 
+        if (args[0] == "--make-vector" && args.Length >= 2)
+        {
+            int operations = args.Length >= 3 && int.TryParse(args[2], out int parsedOps) ? parsedOps : 4000;
+            File.WriteAllBytes(args[1], VectorPdf.Create(operations));
+            Console.WriteLine($"vector sample written: {args[1]} ({new FileInfo(args[1]).Length / 1024} KB, {operations} ops)");
+            return 0;
+        }
+
+        if (args[0] == "--tile-bench" && args.Length >= 2)
+        {
+            int bucket = args.Length >= 3 && int.TryParse(args[2], out int parsedBucket) ? parsedBucket : 2048;
+            return TileBench(args[1], bucket);
+        }
+
         if (args[0] == "--password-check" && args.Length >= 3)
         {
             string encryptedFile = args[1];
@@ -252,6 +266,107 @@ internal static class Program
         }
     }
 
+    /// <summary>
+    /// Compares "one FPDF_RenderPageBitmap per tile" against "render the whole page once
+    /// and slice it": the per-tile path re-runs the page display list for every tile, which
+    /// is the suspected cost on vector-heavy pages.
+    /// </summary>
+    private static int TileBench(string path, int bucket)
+    {
+        if (!File.Exists(path))
+        {
+            Console.WriteLine($"not found: {path}");
+            return 1;
+        }
+
+        using PdfDocument document = PdfDocument.Open(path);
+        PdfPageInfo page = document.Pages[0];
+        float scale = (float)ZoomMath.ScaleFromBucket(bucket);
+        (double rotatedWidth, double rotatedHeight) = PageTransform.RotatedSize(page.WidthPoints, page.HeightPoints, 0);
+        int fullWidth = (int)Math.Ceiling(rotatedWidth * scale);
+        int fullHeight = (int)Math.Ceiling(rotatedHeight * scale);
+        int columns = Math.Max(1, (fullWidth + TileRenderer.TileSize - 1) / TileRenderer.TileSize);
+        int rows = Math.Max(1, (fullHeight + TileRenderer.TileSize - 1) / TileRenderer.TileSize);
+        int rotation = page.Rotation;
+
+        Console.WriteLine($"file: {Path.GetFileName(path)} ({new FileInfo(path).Length / 1024} KB)");
+        Console.WriteLine($"page: {page.WidthPoints:0}x{page.HeightPoints:0} pt, bucket {bucket} -> {fullWidth}x{fullHeight} px, " +
+                          $"{columns}x{rows} = {columns * rows} tiles of {TileRenderer.TileSize}px");
+
+        using var renderer = new TileRenderer();
+
+        long RenderTilesOnce()
+        {
+            var watch = Stopwatch.StartNew();
+            for (int row = 0; row < rows; row++)
+            {
+                for (int column = 0; column < columns; column++)
+                {
+                    var request = new TileRequest(new TileKey(0, bucket, rotation, column, row), 0, 0, 1);
+                    renderer.Render(document, request);
+                }
+            }
+
+            watch.Stop();
+            return watch.ElapsedMilliseconds;
+        }
+
+        long RenderWholeOnce()
+        {
+            var watch = Stopwatch.StartNew();
+            renderer.RenderWholePage(document, 0, fullWidth, fullHeight);
+            watch.Stop();
+            return watch.ElapsedMilliseconds;
+        }
+
+        // Slice cost of the alternative: copy each tile region out of one page-sized buffer.
+        long SliceOnce()
+        {
+            var watch = Stopwatch.StartNew();
+            var pageBuffer = new byte[fullWidth * fullHeight * 4];
+            int stride = fullWidth * 4;
+            for (int row = 0; row < rows; row++)
+            {
+                for (int column = 0; column < columns; column++)
+                {
+                    int left = column * TileRenderer.TileSize;
+                    int top = row * TileRenderer.TileSize;
+                    int width = Math.Min(TileRenderer.TileSize, fullWidth - left);
+                    int height = Math.Min(TileRenderer.TileSize, fullHeight - top);
+                    var tile = new TilePixels(width, height);
+                    for (int y = 0; y < height; y++)
+                    {
+                        Buffer.BlockCopy(pageBuffer, (top + y) * stride + left * 4, tile.Buffer, y * tile.Stride, width * 4);
+                    }
+                }
+            }
+
+            watch.Stop();
+            return watch.ElapsedMilliseconds;
+        }
+
+        // Warm up (font/colour caches, page parse, image decode).
+        RenderTilesOnce();
+        RenderWholeOnce();
+
+        long tileBest = long.MaxValue;
+        long wholeBest = long.MaxValue;
+        long sliceBest = long.MaxValue;
+        for (int i = 0; i < 3; i++)
+        {
+            tileBest = Math.Min(tileBest, RenderTilesOnce());
+            wholeBest = Math.Min(wholeBest, RenderWholeOnce());
+            sliceBest = Math.Min(sliceBest, SliceOnce());
+        }
+
+        long tileCount = Math.Max(1, columns * rows);
+        Console.WriteLine($"per-tile render : {tileBest} ms total ({tileBest / (double)tileCount:0.00} ms/tile)");
+        Console.WriteLine($"whole-page render: {wholeBest} ms + slice {sliceBest} ms = {wholeBest + sliceBest} ms");
+        Console.WriteLine($"ratio (tiles / whole+slice): {(tileBest / (double)Math.Max(1, wholeBest + sliceBest)):0.00}x");
+        Console.WriteLine($"page buffer: {fullWidth * fullHeight * 4 / 1024 / 1024} MB");
+        return 0;
+    }
+
     private static int CountNonWhite(TilePixels? pixels)
     {
         if (pixels is null)
@@ -291,6 +406,94 @@ internal static class Program
                 "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /SimSun /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> /FontDescriptor 7 0 R /DW 1000 >>",
                 "<< /Type /FontDescriptor /FontName /SimSun /Flags 6 /FontBBox [-10 -200 1000 900] /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 >>",
             ];
+            return Build(bodies);
+        }
+    }
+
+    /// <summary>Vector-heavy single page: fills, beziers, polylines, many colours.</summary>
+    private static class VectorPdf
+    {
+        public static byte[] Create(int operationCount)
+        {
+            var rng = new Random(20261123);
+            var content = new System.Text.StringBuilder(operationCount * 64);
+            content.Append("1 J 1 j\n");
+
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            for (int i = 0; i < operationCount; i++)
+            {
+                double x = 30 + rng.NextDouble() * 540;
+                double y = 30 + rng.NextDouble() * 730;
+                switch (i % 4)
+                {
+                    case 0:
+                        content.AppendFormat(
+                            culture,
+                            "{0:0.00} {1:0.00} {2:0.00} rg {3:0.0} {4:0.0} {5:0.0} {6:0.0} re f\n",
+                            rng.NextDouble() * 0.7,
+                            rng.NextDouble() * 0.7,
+                            rng.NextDouble() * 0.7,
+                            x,
+                            y,
+                            10 + rng.NextDouble() * 50,
+                            8 + rng.NextDouble() * 40);
+                        break;
+                    case 1:
+                        content.AppendFormat(
+                            culture,
+                            "0.1 0.1 0.1 RG {0:0.0} w {1:0.0} {2:0.0} m {3:0.0} {4:0.0} {5:0.0} {6:0.0} {7:0.0} {8:0.0} c S\n",
+                            0.3 + rng.NextDouble(),
+                            x,
+                            y,
+                            x + 30,
+                            y + 25,
+                            x + 60,
+                            y - 15,
+                            x + 90,
+                            y + 5);
+                        break;
+                    case 2:
+                        content.AppendFormat(
+                            culture,
+                            "0.2 0.2 0.6 RG 0.4 w {0:0.0} {1:0.0} m {2:0.0} {3:0.0} l {4:0.0} {5:0.0} l {6:0.0} {7:0.0} l S\n",
+                            x,
+                            y,
+                            x + 20,
+                            y + 15,
+                            x + 40,
+                            y - 10,
+                            x + 60,
+                            y + 20);
+                        break;
+                    default:
+                        content.AppendFormat(
+                            culture,
+                            "0.9 {0:0.00} 0.1 rg {1:0.0} {2:0.0} m {3:0.0} {4:0.0} {5:0.0} {6:0.0} {7:0.0} {8:0.0} c f\n",
+                            rng.NextDouble() * 0.5,
+                            x,
+                            y,
+                            x + 18,
+                            y + 12,
+                            x + 18,
+                            y - 12,
+                            x + 36,
+                            y);
+                        break;
+                }
+            }
+
+            content.Append("BT /F1 12 Tf 40 40 Td (Vector stress page) Tj ET\n");
+            string body = content.ToString();
+
+            string[] bodies =
+            [
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+                $"<< /Length {System.Text.Encoding.ASCII.GetByteCount(body)} >>\nstream\n{body}\nendstream",
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            ];
+
             return Build(bodies);
         }
     }
