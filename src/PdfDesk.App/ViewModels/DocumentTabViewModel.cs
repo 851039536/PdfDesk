@@ -31,11 +31,14 @@ public sealed record SearchHit(int PageIndex, int CharIndex, int CharCount, stri
 
 public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
 {
+    private const int MaxRejectedTiles = 4096;
+
     private readonly string _path;
     private readonly string? _password;
     private readonly AppStateStore _store;
     private readonly DispatcherQueue _dispatcher;
     private readonly HashSet<TileKey> _pending = new();
+    private readonly HashSet<TileKey> _rejected = new();
     private readonly object _pendingGate = new();
     private readonly BlockingCollection<(int PageIndex, int Rotation, Action<ImageSource> Ready)> _thumbnailQueue = new();
     private readonly CancellationTokenSource _thumbnailCts = new();
@@ -76,6 +79,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         Scheduler = new RenderScheduler(path, Cache, workerCount: 1, password: password);
         Scheduler.TileReady += OnTileReady;
         Scheduler.TileFailed += OnTileFailed;
+        Scheduler.TileDropped += OnTileDropped;
         Scheduler.WorkerFailed += OnWorkerFailed;
         App.Log("render scheduler started");
 
@@ -190,7 +194,8 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
 
                     lock (_pendingGate)
                     {
-                        if (!_pending.Add(key))
+                        // 不可渲染的 key 不再重排，否则滚轮/滚动每次唤醒都会重试同一张死瓦片。
+                        if (_rejected.Contains(key) || !_pending.Add(key))
                         {
                             continue;
                         }
@@ -510,6 +515,21 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         lock (_pendingGate)
         {
             _pending.Remove(key);
+            if (_rejected.Count < MaxRejectedTiles)
+            {
+                // 这一档比例下该瓦片确实产不出像素（页不可读 / 超出尺寸上限），
+                // 重试不会有不同结果；缩放或旋转后 InvalidateTiles 会清掉。
+                _rejected.Add(key);
+            }
+        }
+    }
+
+    private void OnTileDropped(TileKey key)
+    {
+        // 被新 generation 取代：只释放占位，允许下次视口更新重新请求。
+        lock (_pendingGate)
+        {
+            _pending.Remove(key);
         }
     }
 
@@ -524,6 +544,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         lock (_pendingGate)
         {
             _pending.Clear();
+            _rejected.Clear();
         }
 
         _highlightCache.Clear();

@@ -30,6 +30,9 @@ public sealed partial class PdfCanvasHost : UserControl
     private DocumentTabViewModel? _viewModel;
     private int _anchorPage = -1;
     private int _anchorIndex = -1;
+    private int _selectionTargetPage = -1;
+    private int _selectionTargetIndex = -1;
+    private bool _selectionDirty;
     private string? _selectionText;
     private bool _selecting;
     private bool _dark;
@@ -56,7 +59,13 @@ public sealed partial class PdfCanvasHost : UserControl
             ApplyPendingRestore();
             Canvas.Invalidate();
         };
-        Unloaded += (_, _) => DisposeGpuResources();
+        // TabView 切换标签时也可能把内容移出可视树，所以这里只释放可重建的资源；
+        // 与文档生命周期的解绑由 Close() 在标签关闭时完成。
+        Unloaded += (_, _) =>
+        {
+            ClearSelection();
+            DisposeGpuResources();
+        };
     }
 
     public event Action? ViewStateChanged;
@@ -91,6 +100,26 @@ public sealed partial class PdfCanvasHost : UserControl
             RequestTiles();
             Canvas.Invalidate();
         });
+    }
+
+    /// <summary>
+    /// Releases everything that is tied to the document: native text pages, GPU
+    /// bitmaps, timers and the view-model subscriptions. Must run before the
+    /// view-model (and therefore the PDFium document) is disposed.
+    /// </summary>
+    public void Close()
+    {
+        StopWheelAnimation();
+        _restoreTimer?.Stop();
+        ClearSelection();
+        DisposeGpuResources();
+
+        if (_viewModel is not null)
+        {
+            _viewModel.RepaintRequested -= OnRepaintRequested;
+            _viewModel.LayoutChanged -= OnLayoutChanged;
+            _viewModel = null;
+        }
     }
 
     private void EnsureRestoreTimer()
@@ -288,6 +317,8 @@ public sealed partial class PdfCanvasHost : UserControl
 
     private void OnLayoutChanged()
     {
+        // Zoom/rotation change UnitsPerPoint, so cached highlight rectangles are stale.
+        _selectionDirty = true;
         UpdateSpacer();
         Canvas.Invalidate();
     }
@@ -398,6 +429,8 @@ public sealed partial class PdfCanvasHost : UserControl
         {
             return;
         }
+
+        EnsureSelectionCurrent();
 
         Color background = _dark ? Color.FromArgb(255, 30, 30, 30) : Color.FromArgb(255, 238, 238, 238);
         Color pageColor = _dark ? Color.FromArgb(255, 24, 24, 24) : Colors.White;
@@ -795,11 +828,45 @@ public sealed partial class PdfCanvasHost : UserControl
             return;
         }
 
+        _selectionTargetPage = targetPage;
+        _selectionTargetIndex = targetIndex;
+        ApplySelection(rebuildText: true);
+        Canvas.Invalidate();
+    }
+
+    /// <summary>
+    /// Rebuilds the highlight rectangles of the current anchor/target pair when the
+    /// layout changed underneath them. Text is left untouched: zoom and rotation do
+    /// not change what is selected, only where it is drawn.
+    /// </summary>
+    private void EnsureSelectionCurrent()
+    {
+        if (!_selectionDirty)
+        {
+            return;
+        }
+
+        _selectionDirty = false;
+        if (_anchorPage < 0 || _selectionTargetPage < 0)
+        {
+            return;
+        }
+
+        ApplySelection(rebuildText: false);
+    }
+
+    private void ApplySelection(bool rebuildText)
+    {
+        if (_viewModel is null || _anchorPage < 0 || _selectionTargetPage < 0)
+        {
+            return;
+        }
+
         IReadOnlyList<SelectionSpan> spans = SelectionRange.Build(
             _anchorPage,
             _anchorIndex,
-            targetPage,
-            targetIndex,
+            _selectionTargetPage,
+            _selectionTargetIndex,
             page => GetSelectionTextPage(page)?.CharCount ?? 0,
             MaxSelectionPages);
 
@@ -816,10 +883,14 @@ public sealed partial class PdfCanvasHost : UserControl
             _selectionRectsByPage[span.PageIndex] = BuildLineRects(textPage, span);
         }
 
+        if (!rebuildText)
+        {
+            return;
+        }
+
         string selectionText = SelectionTextBuilder.Build(spans, GetSelectionTextPage);
         _selectionText = selectionText.Length > 0 ? selectionText : null;
         Diag($"selection spans={spans.Count} chars={selectionText.Length}");
-        Canvas.Invalidate();
     }
 
     private List<HighlightRect> BuildLineRects(PdfTextPage textPage, SelectionSpan span)
@@ -892,6 +963,9 @@ public sealed partial class PdfCanvasHost : UserControl
         _selectionText = null;
         _anchorPage = -1;
         _anchorIndex = -1;
+        _selectionTargetPage = -1;
+        _selectionTargetIndex = -1;
+        _selectionDirty = false;
     }
 
     private bool TryGetPagePoint(Point viewPoint, out int pageIndex, out double pageX, out double pageY)

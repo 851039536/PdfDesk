@@ -17,12 +17,30 @@ public sealed partial class PdfTabView : UserControl
         CanvasHost.SetViewModel(viewModel);
         CanvasHost.SetDark(viewModel.DarkReading);
         CanvasHost.ViewStateChanged += () => ViewStateChanged?.Invoke();
-        viewModel.SearchHitActivated += hit => CanvasHost.ScrollToPage(hit.PageIndex);
+        viewModel.SearchHitActivated += OnSearchHitActivated;
     }
 
     public event Action? ViewStateChanged;
 
     public DocumentTabViewModel ViewModel { get; }
+
+    /// <summary>
+    /// Detaches from the document before the view-model is disposed: native text
+    /// pages and GPU bitmaps must be released while the PDFium document is alive.
+    /// </summary>
+    public void Close()
+    {
+        ViewModel.SearchHitActivated -= OnSearchHitActivated;
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = null;
+        CanvasHost.Close();
+    }
+
+    private void OnSearchHitActivated(SearchHit hit)
+    {
+        CanvasHost.ScrollToPage(hit.PageIndex);
+    }
 
     public void ToggleSearch()
     {

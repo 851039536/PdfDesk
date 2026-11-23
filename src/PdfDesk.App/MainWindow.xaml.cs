@@ -579,6 +579,7 @@ public sealed partial class MainWindow : Window
         if (tab.Content is PdfTabView view)
         {
             view.SavePosition();
+            view.Close();
             view.ViewModel.Dispose();
         }
 
@@ -698,6 +699,7 @@ public sealed partial class MainWindow : Window
             if (item is TabViewItem { Content: PdfTabView view })
             {
                 view.SavePosition();
+                view.Close();
                 view.ViewModel.Dispose();
             }
         }

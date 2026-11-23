@@ -85,6 +85,9 @@ public sealed class PdfDocument : IDisposable
 
     internal IntPtr DocumentHandle => _handle;
 
+    /// <summary>True once the native document handle has been closed.</summary>
+    internal bool IsDisposed => _disposed;
+
     internal bool IsOwnerThread => Environment.CurrentManagedThreadId == _ownerThreadId;
 
     public IReadOnlyList<PdfOutlineNode> GetOutline()

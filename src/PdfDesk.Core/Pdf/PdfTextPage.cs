@@ -195,6 +195,12 @@ public sealed class PdfTextPage : IDisposable
     private void ThrowIfDisposed()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_document.IsDisposed)
+        {
+            // 文档已关闭：此时 _page/_text 指向已释放的原生内存，任何调用都是 UAF。
+            throw new ObjectDisposedException(nameof(PdfTextPage), "The owning document has been closed.");
+        }
+
         _document.EnsureOwnerThread();
     }
 
@@ -206,6 +212,12 @@ public sealed class PdfTextPage : IDisposable
         }
 
         _disposed = true;
+        if (_document.IsDisposed)
+        {
+            // 页/文本句柄随文档一起失效，再交给 PDFium 就是重复释放。
+            return;
+        }
+
         PdfiumNative.TextClosePage(_text);
         PdfDocument.ClosePageHandle(_page);
     }

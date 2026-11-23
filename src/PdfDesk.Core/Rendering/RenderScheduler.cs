@@ -23,7 +23,7 @@ public sealed class RenderScheduler : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly List<Thread> _threads = new();
     private int _generation;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public RenderScheduler(string path, TileCache cache, int workerCount = 2, string? password = null)
     {
@@ -47,6 +47,13 @@ public sealed class RenderScheduler : IDisposable
     public event Action<TileKey>? TileReady;
 
     public event Action<TileKey, Exception>? TileFailed;
+
+    /// <summary>
+    /// Raised when a queued request is discarded because a newer generation
+    /// superseded it. The key must not be treated as unrenderable: the owner
+    /// only needs to release its pending marker.
+    /// </summary>
+    public event Action<TileKey>? TileDropped;
 
     public event Action<Exception>? WorkerFailed;
 
@@ -97,7 +104,7 @@ public sealed class RenderScheduler : IDisposable
         try
         {
             using var renderer = new TileRenderer();
-            while (!_cts.IsCancellationRequested)
+            while (!_disposed && !_cts.IsCancellationRequested)
             {
                 if (!_queue.TryDequeue(out TileRequest request))
                 {
@@ -106,32 +113,63 @@ public sealed class RenderScheduler : IDisposable
                     continue;
                 }
 
+                // Superseded request: the owner must still hear about it, otherwise
+                // its pending marker keeps the key from ever being requested again.
                 if (request.Generation != Generation)
                 {
+                    TileDropped?.Invoke(request.Key);
                     continue;
                 }
 
+                TilePixels? pixels;
                 try
                 {
-                    TilePixels? pixels = renderer.Render(document, request);
-                    if (pixels is null)
-                    {
-                        continue;
-                    }
-
-                    _cache.Add(request.Key, pixels);
-                    TileReady?.Invoke(request.Key);
+                    pixels = renderer.Render(document, request);
                 }
                 catch (Exception ex)
                 {
-                    TileFailed?.Invoke(request.Key, ex);
+                    ReportFailure(request, ex);
+                    continue;
                 }
+
+                if (pixels is null)
+                {
+                    // Unreadable page or a tile beyond the size limit. Retrying gives
+                    // the same result, so report a failure instead of silently
+                    // dropping the request (a silent drop leaves the area blank).
+                    ReportFailure(request, new InvalidOperationException("tile could not be rendered"));
+                    continue;
+                }
+
+                if (_disposed)
+                {
+                    break;
+                }
+
+                _cache.Add(request.Key, pixels);
+                TileReady?.Invoke(request.Key);
             }
         }
         finally
         {
             document.Dispose();
         }
+    }
+
+    private void ReportFailure(TileRequest request, Exception exception)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (request.Generation != Generation)
+        {
+            TileDropped?.Invoke(request.Key);
+            return;
+        }
+
+        TileFailed?.Invoke(request.Key, exception);
     }
 
     public void Dispose()
@@ -145,12 +183,26 @@ public sealed class RenderScheduler : IDisposable
         _cts.Cancel();
         _signal.Set();
 
+        // One shared deadline: closing a tab must not block the UI thread per worker.
+        long deadline = Environment.TickCount64 + 3000;
+        bool allExited = true;
         foreach (Thread thread in _threads)
         {
-            thread.Join(1500);
+            int remaining = (int)(deadline - Environment.TickCount64);
+            if (remaining <= 0 || !thread.Join(remaining))
+            {
+                allExited = false;
+            }
         }
 
-        _cts.Dispose();
-        _signal.Dispose();
+        // Disposing the wait handle / token source while a worker is still parked
+        // in Wait() throws ObjectDisposedException on a background thread, which
+        // takes the whole process down. A late worker only reads IsCancellationRequested
+        // (safe after disposal), so leaving these alive is the lesser evil.
+        if (allExited)
+        {
+            _cts.Dispose();
+            _signal.Dispose();
+        }
     }
 }
