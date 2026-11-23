@@ -339,4 +339,33 @@ public sealed class PdfiumIntegrationTests
 
         return count;
     }
+    [Fact]
+    public void ReadsLinkAnnotations()
+    {
+        string path = PdfFixtureFactory.WriteLinkedTempFile();
+        try
+        {
+            using PdfDocument document = PdfDocument.Open(path);
+
+            IReadOnlyList<PdfLink> links = document.GetLinks(0);
+            Assert.Equal(2, links.Count);
+
+            PdfLink external = links.Single(l => l.IsExternal);
+            Assert.Contains("example.com", external.Uri);
+            Assert.Equal(696, (external.Top + external.Bottom) / 2, 1);
+            Assert.Equal(72, external.Left, 1);
+            Assert.False(external.IsInternal);
+
+            PdfLink internalLink = links.Single(l => l.IsInternal);
+            Assert.Equal(1, internalLink.DestinationPage);
+            Assert.Equal(300, internalLink.DestinationYPoints, 1);
+            Assert.Null(internalLink.Uri);
+
+            Assert.Empty(document.GetLinks(1));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

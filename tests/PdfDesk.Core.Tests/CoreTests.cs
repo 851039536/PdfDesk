@@ -232,3 +232,113 @@ public class SelectionRangeTests
         Assert.Empty(spans);
     }
 }
+
+public class SelectionWordTests
+{
+    private const string Sentence = "Second line for search";
+
+    private static (int Start, int Count) Expand(string text, int index)
+    {
+        return SelectionRange.ExpandToWord(i => text[i], text.Length, index);
+    }
+
+    [Fact]
+    public void SelectsWordAroundIndex()
+    {
+        (int start, int count) = Expand(Sentence, 18);
+
+        Assert.Equal(16, start);
+        Assert.Equal(6, count);
+        Assert.Equal("search", Sentence.Substring(start, count));
+    }
+
+    [Fact]
+    public void KeepsUnderscoreInsideWord()
+    {
+        const string text = "pdf_desk v2";
+        (int start, int count) = Expand(text, 3);
+
+        Assert.Equal(0, start);
+        Assert.Equal(8, count);
+    }
+
+    [Fact]
+    public void CjkRunSelectsAsOneWord()
+    {
+        const string text = "中文测试 A";
+        (int start, int count) = Expand(text, 2);
+
+        Assert.Equal(0, start);
+        Assert.Equal(4, count);
+    }
+
+    [Fact]
+    public void WhitespaceSelectsItself()
+    {
+        (int start, int count) = Expand("a b", 1);
+
+        Assert.Equal(1, start);
+        Assert.Equal(1, count);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(5)]
+    public void OutOfRangeSelectsNothing(int index)
+    {
+        (int start, int count) = Expand("abcd", index);
+
+        Assert.Equal(0, start);
+        Assert.Equal(0, count);
+    }
+}
+
+public class LinkHitTestTests
+{
+    private static PdfLink Link(double left, double bottom, double right, double top, string? uri = null)
+    {
+        return new PdfLink(left, bottom, right, top, -1, 0, uri);
+    }
+
+    [Fact]
+    public void FindsLinkUnderPoint()
+    {
+        var links = new List<PdfLink> { Link(72, 620, 300, 652, "https://example.com") };
+
+        PdfLink? hit = PdfLink.FindAt(links, 100, 640);
+
+        Assert.NotNull(hit);
+        Assert.Equal("https://example.com", hit!.Value.Uri);
+    }
+
+    [Fact]
+    public void PointOutsideLinkMisses()
+    {
+        var links = new List<PdfLink> { Link(72, 620, 300, 652) };
+
+        Assert.Null(PdfLink.FindAt(links, 400, 640));
+        Assert.Null(PdfLink.FindAt(links, 100, 700));
+    }
+
+    [Fact]
+    public void OverlappingLinksReturnTopmost()
+    {
+        var lower = Link(0, 0, 100, 100, "lower");
+        var upper = Link(20, 20, 80, 80, "upper");
+        var links = new List<PdfLink> { lower, upper };
+
+        // 后枚举的在上层，应命中 upper。
+        Assert.Equal("upper", PdfLink.FindAt(links, 50, 50)!.Value.Uri);
+        // 只落在下层区域时命中下层。
+        Assert.Equal("lower", PdfLink.FindAt(links, 10, 10)!.Value.Uri);
+    }
+
+    [Fact]
+    public void DegenerateRectNeverMatches()
+    {
+        var links = new List<PdfLink> { Link(100, 100, 100, 100) };
+
+        Assert.False(links[0].HasArea);
+        Assert.Null(PdfLink.FindAt(links, 100, 100));
+    }
+}

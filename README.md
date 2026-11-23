@@ -9,7 +9,8 @@ Windows 高性能 PDF 阅读器：.NET 10 + WinUI 3 + PDFium + Win2D。
 - 滚轮带缓动的平滑滚动（约 200 ms 到位，不叠加系统分步滚动），Ctrl+滚轮锚点缩放不受影响
 - 缩放（适应宽度、整页、25%–400%、Ctrl+滚轮锚点缩放）、旋转、水平/垂直滚动
 - 多标签、拖放/文件对话框/命令行打开、单实例转发、最近文件菜单
-- 文本选择与复制（跨页选择输出按阅读顺序；Ctrl+C 或工具栏复制按钮）
+- 文本选择与复制（跨页选择输出按阅读顺序；双击选词、Shift+点击扩展、Ctrl+A 全选；Ctrl+C 或工具栏复制按钮）
+- 链接跳转（页内 /GoTo 与外部 URI；悬停高亮 + 手型光标，单击跳转）
 - 全文搜索（Enter/F3、高亮、上/下一处）
 - 大纲与缩略图侧栏（按需渲染；缩略图按显示尺寸渲染并按文档缓存，当前页高亮）
 - 暗色阅读（GPU 反色，不重渲染）、主题跟随系统/浅色/深色
@@ -61,6 +62,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\register-file-associat
 - `tools/restore-verify.ps1`：预置阅读位置，验证续读与旋转页渲染。
 - `tools/large-doc-verify.ps1`：2000 页/300 MB 文档跳转到末页并截图、记录内存。
 - `tools/selection-v2.ps1`：SendInput 鼠标拖选 + 工具栏复制按钮 + 剪贴板校验（已验证复制整页文本）。
+- `tools/link-verify.ps1`：生成带链接注释的样例，点击页内链接验证跳页，并用 Ctrl+A/Ctrl+Insert 校验全选复制。
 - `tools/password-verify.ps1`：加密 PDF 密码框（错误密码保持弹窗、正确密码打开）。
 - `tools/picker-verify.ps1`：Ctrl+O 文件选择框，前台化后输入路径并打开为新标签。
 - `tools/publish.ps1`：自包含发布 + zip。
@@ -84,7 +86,7 @@ dotnet run --project tools/PdfDesk.Bench -- --make-large samples/large-2000.pdf 
 
 截图证据：`samples/ui-search.png`、`ui-search-next.png`、`ui-search-f3.png`、`ui-zoom-50.png`、`ui-page2.png`、`ui-dark.png`、`ui-thumbnails.png`、`ui-sidebar.png`（大纲）、`ui-rotate.png`、`ui-multitab.png`、`ui-restore-page2.png`、`ui-password-open.png`。
 
-已通过 UIA 实测：搜索（2 处命中）、下一处、F3 跳转、50% 缩放、适应宽度 152%、整页 61%、Ctrl+滚轮 100%→115%、400% 缩放、页码跳转到第 2 页并渲染旋转内容、2000 页文档跳转到末页并渲染、大纲与缩略图跳页、Ctrl+G 聚焦页码、Ctrl+0/1、Ctrl+W 关标签、暗色阅读、应用主题切深色/恢复系统、设置缓存 128→64→128、最近文件菜单、Ctrl+O 文件选择框打开新标签、真实 Explorer 拖放打开新标签、单实例双标签、密码流程、续读（含 125% + 旋转）、鼠标拖选 + 复制整页文本（工具栏与 Ctrl+Insert）。状态栏/搜索状态已设置为 UIA LiveRegion Polite。
+已通过 UIA 实测：搜索（2 处命中）、下一处、F3 跳转、50% 缩放、适应宽度 152%、整页 61%、Ctrl+滚轮 100%→115%、400% 缩放、页码跳转到第 2 页并渲染旋转内容、2000 页文档跳转到末页并渲染、大纲与缩略图跳页、Ctrl+G 聚焦页码、Ctrl+0/1、Ctrl+W 关标签、暗色阅读、应用主题切深色/恢复系统、设置缓存 128→64→128、最近文件菜单、Ctrl+O 文件选择框打开新标签、真实 Explorer 拖放打开新标签、单实例双标签、密码流程、续读（含 125% + 旋转）、鼠标拖选 + 复制整页文本（工具栏与 Ctrl+Insert）、链接注释跳转（`tools/link-verify.ps1`，`follow link page=1`）、Ctrl+A 全选复制（跨 2 页）。状态栏/搜索状态已设置为 UIA LiveRegion Polite。
 
 ## 架构
 

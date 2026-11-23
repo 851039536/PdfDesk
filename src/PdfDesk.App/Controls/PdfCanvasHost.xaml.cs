@@ -4,6 +4,7 @@ using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.UI;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -16,6 +17,7 @@ using Windows.Foundation;
 using Windows.Graphics.DirectX;
 using Windows.System;
 using Windows.UI;
+using Windows.UI.Core;
 
 namespace PdfDesk.App.Controls;
 
@@ -27,6 +29,17 @@ public sealed partial class PdfCanvasHost : UserControl
     private readonly Dictionary<int, ColorMatrixEffect> _placeholderEffects = new();
     private readonly Dictionary<int, PdfTextPage> _selectionPages = new();
     private readonly Dictionary<int, List<HighlightRect>> _selectionRectsByPage = new();
+    private readonly Dictionary<int, List<PdfLink>> _linkCache = new();
+    private const int IdcArrow = 32512;
+    private const int IdcHand = 32649;
+    private static IntPtr _handCursor;
+    private static IntPtr _arrowCursor;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr LoadCursor(IntPtr hInstance, int cursorId);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SetCursor(IntPtr cursor);
     private static readonly bool Diagnostics = Environment.GetEnvironmentVariable("PDFDESK_DIAG") == "1";
     private const int MaxSelectionPages = 100;
     private DocumentTabViewModel? _viewModel;
@@ -40,6 +53,10 @@ public sealed partial class PdfCanvasHost : UserControl
     private bool _dark;
     private bool _firstDrawLogged;
     private int _lastSavedPage = -1;
+    private Point _pressPoint;
+    private PdfLink? _pendingLink;
+    private int _hoverPage = -1;
+    private PdfLink? _hoverLink;
     private double? _pendingScrollOffset;
     private int _pendingPage = -1;
     private double _lastDpi;
@@ -56,6 +73,7 @@ public sealed partial class PdfCanvasHost : UserControl
         Scroller.PointerPressed += OnPointerPressed;
         Scroller.PointerMoved += OnPointerMoved;
         Scroller.PointerReleased += OnPointerReleased;
+        Scroller.DoubleTapped += OnDoubleTapped;
         Scroller.PointerCaptureLost += (_, _) => _selecting = false;
         Canvas.Loaded += (_, _) =>
         {
@@ -116,6 +134,11 @@ public sealed partial class PdfCanvasHost : UserControl
         _restoreTimer?.Stop();
         ClearSelection();
         DisposeGpuResources();
+        _linkCache.Clear();
+        _hoverPage = -1;
+        _hoverLink = null;
+        _pendingLink = null;
+        SetHandCursor(false);
 
         if (_viewModel is not null)
         {
@@ -500,6 +523,12 @@ public sealed partial class PdfCanvasHost : UserControl
 
             PdfPageInfo info = viewModel.Document.Pages[pageIndex];
             int rotation = (info.Rotation + viewModel.UserRotation) & 3;
+            if (Diagnostics && !_linkCache.ContainsKey(pageIndex))
+            {
+                // PDFDESK_DIAG: warming the link cache proves the annotation scan works
+                // and writes the per-page link count to startup.log.
+                _ = GetLinks(pageIndex);
+            }
             (double rotatedWidth, double rotatedHeight) = PageTransform.RotatedSize(
                 info.WidthPoints,
                 info.HeightPoints,
@@ -577,6 +606,19 @@ public sealed partial class PdfCanvasHost : UserControl
                         new Rect(pageLeft + highlight.X, pageTop + highlight.Y, highlight.Width, highlight.Height),
                         Color.FromArgb(110, 0, 120, 215));
                 }
+            }
+
+            if (_hoverPage == pageIndex && _hoverLink is PdfLink hoverLink)
+            {
+                HighlightRect hover = HighlightRect.FromBox(
+                    new PdfCharBox(0, hoverLink.Left, hoverLink.Bottom, hoverLink.Right, hoverLink.Top),
+                    info,
+                    viewModel.UserRotation,
+                    unitsPerPoint,
+                    current: false);
+                session.FillRectangle(
+                    new Rect(pageLeft + hover.X, pageTop + hover.Y, hover.Width, hover.Height),
+                    Color.FromArgb(36, 0, 120, 215));
             }
 
             // 边框最后画，否则会被瓦片压住半个像素。
@@ -958,12 +1000,22 @@ public sealed partial class PdfCanvasHost : UserControl
             return;
         }
 
+        _pressPoint = point.Position;
+        _pendingLink = null;
+
         if (!TryGetPagePoint(point.Position, out int pageIndex, out double pageX, out double pageY))
         {
             return;
         }
 
-        ClearSelection();
+        // 链接优先于选词：点链接不产生 1 个字符的选区，松手未拖动时才跳转。
+        if (TryGetLinkAt(point.Position, out _, out PdfLink link))
+        {
+            _pendingLink = link;
+            e.Handled = true;
+            return;
+        }
+
         PdfTextPage? textPage = GetSelectionTextPage(pageIndex);
         if (textPage is null || textPage.CharCount == 0)
         {
@@ -976,8 +1028,24 @@ public sealed partial class PdfCanvasHost : UserControl
             anchor = 0;
         }
 
+        anchor = Math.Clamp(anchor, 0, textPage.CharCount - 1);
+
+        if (IsShiftDown() && _anchorPage >= 0)
+        {
+            // Shift+点击：保留锚点，把目标移到点击位置，仍可继续拖动调整。
+            _selectionTargetPage = pageIndex;
+            _selectionTargetIndex = anchor;
+            _selecting = true;
+            Scroller.CapturePointer(e.Pointer);
+            ApplySelection(rebuildText: true);
+            Canvas.Invalidate();
+            e.Handled = true;
+            return;
+        }
+
+        ClearSelection();
         _anchorPage = pageIndex;
-        _anchorIndex = Math.Clamp(anchor, 0, textPage.CharCount - 1);
+        _anchorIndex = anchor;
         Diag($"anchor page={_anchorPage} index={_anchorIndex}");
         _selecting = true;
         Scroller.CapturePointer(e.Pointer);
@@ -987,12 +1055,25 @@ public sealed partial class PdfCanvasHost : UserControl
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (!_selecting || _viewModel is null)
+        if (_viewModel is null)
         {
             return;
         }
 
         Point position = e.GetCurrentPoint(Scroller).Position;
+
+        if (!_selecting)
+        {
+            // 按下链接后拖开：取消这次点击，避免误跳转。
+            if (_pendingLink is not null && Distance(position, _pressPoint) > 4)
+            {
+                _pendingLink = null;
+            }
+
+            UpdateLinkHover(position);
+            return;
+        }
+
         Diag($"pointer move at={position.X:0},{position.Y:0}");
         if (!TryGetPagePoint(position, out int pageIndex, out double pageX, out double pageY))
         {
@@ -1017,17 +1098,218 @@ public sealed partial class PdfCanvasHost : UserControl
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        Point position = e.GetCurrentPoint(Scroller).Position;
+
+        if (_pendingLink is PdfLink link)
+        {
+            _pendingLink = null;
+            if (Distance(position, _pressPoint) <= 4)
+            {
+                FollowLink(link);
+            }
+
+            e.Handled = true;
+            return;
+        }
+
         if (!_selecting)
         {
             return;
         }
 
-        Diag($"pointer release at={e.GetCurrentPoint(Scroller).Position.X:0},{e.GetCurrentPoint(Scroller).Position.Y:0}");
+        Diag($"pointer release at={position.X:0},{position.Y:0}");
         _selecting = false;
         Scroller.ReleasePointerCapture(e.Pointer);
         // 松手后才生成选区文本（工具栏/Ctrl+C 直接可用）。
         ApplySelection(rebuildText: true);
         e.Handled = true;
+    }
+
+    private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        Point position = e.GetPosition(Scroller);
+        if (!TryGetPagePoint(position, out int pageIndex, out double pageX, out double pageY))
+        {
+            return;
+        }
+
+        PdfTextPage? textPage = GetSelectionTextPage(pageIndex);
+        if (textPage is null || textPage.CharCount == 0)
+        {
+            return;
+        }
+
+        int index = textPage.GetCharIndexAt(pageX, pageY);
+        if (index < 0)
+        {
+            return;
+        }
+
+        (int start, int count) = SelectionRange.ExpandToWord(
+            i => textPage.GetChar(i),
+            textPage.CharCount,
+            index);
+        if (count <= 0)
+        {
+            return;
+        }
+
+        _selecting = false;
+        _anchorPage = pageIndex;
+        _anchorIndex = start;
+        _selectionTargetPage = pageIndex;
+        _selectionTargetIndex = start + count - 1;
+        ApplySelection(rebuildText: true);
+        Canvas.Invalidate();
+        Diag($"double tap word page={pageIndex} start={start} count={count}");
+        e.Handled = true;
+    }
+
+    /// <summary>Selects the whole document (capped to the selection page limit).</summary>
+    public void SelectAll()
+    {
+        if (_viewModel is null || _viewModel.PageCount == 0)
+        {
+            return;
+        }
+
+        int lastPage = Math.Min(_viewModel.PageCount - 1, MaxSelectionPages - 1);
+        PdfTextPage? lastTextPage = GetSelectionTextPage(lastPage);
+        _selecting = false;
+        _anchorPage = 0;
+        _anchorIndex = 0;
+        _selectionTargetPage = lastPage;
+        _selectionTargetIndex = lastTextPage is null ? 0 : Math.Max(0, lastTextPage.CharCount - 1);
+        ApplySelection(rebuildText: true);
+        Canvas.Invalidate();
+        Diag($"select all pages=0..{lastPage} chars={_selectionText?.Length ?? 0}");
+    }
+
+    private static bool IsShiftDown()
+    {
+        return (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
+    }
+
+    private static double Distance(Point a, Point b)
+    {
+        double dx = a.X - b.X;
+        double dy = a.Y - b.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    /// <summary>Link annotations of a page, cached: hover hit-testing runs on every mouse move.</summary>
+    private IReadOnlyList<PdfLink> GetLinks(int pageIndex)
+    {
+        if (_linkCache.TryGetValue(pageIndex, out List<PdfLink>? cached))
+        {
+            return cached;
+        }
+
+        List<PdfLink> links;
+        try
+        {
+            links = _viewModel is null ? [] : [.. _viewModel.Document.GetLinks(pageIndex)];
+        }
+        catch
+        {
+            links = [];
+        }
+
+        _linkCache[pageIndex] = links;
+        Diag($"links page={pageIndex} count={links.Count}");
+        return links;
+    }
+
+    private bool TryGetLinkAt(Point viewPoint, out int pageIndex, out PdfLink link)
+    {
+        pageIndex = -1;
+        link = default;
+        if (!TryGetPagePoint(viewPoint, out pageIndex, out double pageX, out double pageY))
+        {
+            return false;
+        }
+
+        PdfLink? hit = PdfLink.FindAt(GetLinks(pageIndex), pageX, pageY);
+        if (hit is null)
+        {
+            return false;
+        }
+
+        link = hit.Value;
+        return true;
+    }
+
+    private void UpdateLinkHover(Point position)
+    {
+        bool overLink = TryGetLinkAt(position, out int pageIndex, out PdfLink link);
+        int nextPage = overLink ? pageIndex : -1;
+        PdfLink? nextLink = overLink ? link : null;
+        if (_hoverPage == nextPage && Nullable.Equals(_hoverLink, nextLink))
+        {
+            return;
+        }
+
+        _hoverPage = nextPage;
+        _hoverLink = nextLink;
+        SetHandCursor(overLink);
+        Canvas.Invalidate();
+    }
+
+    private void SetHandCursor(bool hand)
+    {
+        // 光标只能设在最上层可命中元素上（ScrollViewer），而它是 sealed、没有公开的
+        // Cursor 属性；用 Win32 SetCursor 在鼠标移动时切换是 WinUI 3 里最省的做法。
+        try
+        {
+            IntPtr cursor = hand
+                ? (_handCursor != IntPtr.Zero ? _handCursor : _handCursor = LoadCursor(IntPtr.Zero, IdcHand))
+                : (_arrowCursor != IntPtr.Zero ? _arrowCursor : _arrowCursor = LoadCursor(IntPtr.Zero, IdcArrow));
+            if (cursor != IntPtr.Zero)
+            {
+                SetCursor(cursor);
+            }
+        }
+        catch
+        {
+            // The cursor is cosmetic; never let it break input handling.
+        }
+    }
+
+    private void FollowLink(PdfLink link)
+    {
+        if (link.IsExternal)
+        {
+            LinkLauncher.Open(link.Uri);
+            return;
+        }
+
+        if (link.DestinationPage < 0 || _viewModel is null)
+        {
+            return;
+        }
+
+        double offsetInPage = 0;
+        if (link.DestinationYPoints > 0 && link.DestinationPage < _viewModel.PageCount)
+        {
+            PdfPageInfo info = _viewModel.Document.Pages[link.DestinationPage];
+            int rotation = (info.Rotation + _viewModel.UserRotation) & 3;
+            (_, double y) = PageTransform.PageToView(
+                0,
+                link.DestinationYPoints,
+                info.RawWidthPoints,
+                info.RawHeightPoints,
+                rotation,
+                _viewModel.Layout.UnitsPerPoint);
+            offsetInPage = y;
+        }
+
+        Diag($"follow link page={link.DestinationPage} offset={offsetInPage:0}");
+        ScrollToPage(link.DestinationPage, offsetInPage);
     }
 
     private void UpdateSelection(int targetPage, int targetIndex)

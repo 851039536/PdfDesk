@@ -37,6 +37,35 @@ internal static class PdfFixtureFactory
         return Build(bodies);
     }
 
+    /// <summary>Two pages, page 1 carries a URI link and an internal /XYZ link.</summary>
+    public static string WriteLinkedTempFile()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"pdfdesk-links-{Guid.NewGuid():N}.pdf");
+        File.WriteAllBytes(path, CreateLinkedPdf());
+        return path;
+    }
+
+    public static byte[] CreateLinkedPdf()
+    {
+        string content1 = "BT /F1 24 Tf 72 700 Td (Link page) Tj ET";
+        string content2 = "BT /F1 24 Tf 72 700 Td (Target page) Tj ET";
+
+        string[] bodies =
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R /Annots [8 0 R 9 0 R] >>",
+            StreamObject(content1),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>",
+            StreamObject(content2),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Type /Annot /Subtype /Link /Rect [72 680 300 712] /Border [0 0 0] /A << /S /URI /URI (https://example.com/pdfdesk) >> >>",
+            "<< /Type /Annot /Subtype /Link /Rect [72 620 300 652] /Border [0 0 0] /Dest [5 0 R /XYZ 0 300 0] >>",
+        ];
+
+        return Build(bodies);
+    }
+
     private static string StreamObject(string content)
     {
         return $"<< /Length {Encoding.ASCII.GetByteCount(content)} >>\nstream\n{content}\nendstream";

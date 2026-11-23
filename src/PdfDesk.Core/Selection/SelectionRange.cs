@@ -70,4 +70,42 @@ public static class SelectionRange
 
         return spans;
     }
+
+    /// <summary>
+    /// Expands a character index to the word around it (double-click selection).
+    /// Letters, digits and underscore are word characters; CJK ideographs count as
+    /// letters, so a run of Chinese selects as one word — same as most readers.
+    /// </summary>
+    public static (int Start, int Count) ExpandToWord(Func<int, char> charAt, int charCount, int index)
+    {
+        if (charCount <= 0 || index < 0 || index >= charCount)
+        {
+            return (0, 0);
+        }
+
+        if (!IsWordChar(charAt(index)))
+        {
+            // Punctuation or whitespace: select just that character instead of guessing.
+            return (index, 1);
+        }
+
+        int start = index;
+        while (start > 0 && IsWordChar(charAt(start - 1)))
+        {
+            start--;
+        }
+
+        int end = index;
+        while (end + 1 < charCount && IsWordChar(charAt(end + 1)))
+        {
+            end++;
+        }
+
+        return (start, end - start + 1);
+    }
+
+    public static bool IsWordChar(char value)
+    {
+        return char.IsLetterOrDigit(value) || value == '_';
+    }
 }

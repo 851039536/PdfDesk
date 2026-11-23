@@ -392,10 +392,21 @@ public sealed partial class MainWindow : Window
 
     private void OnOutlineItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
     {
-        if (args.InvokedItem is OutlineItem outline && outline.PageIndex >= 0)
+        if (args.InvokedItem is not OutlineItem outline)
+        {
+            return;
+        }
+
+        if (outline.PageIndex >= 0)
         {
             ActiveView?.ScrollToPage(outline.PageIndex);
             UpdateStatus();
+            return;
+        }
+
+        if (outline.Uri is not null)
+        {
+            LinkLauncher.Open(outline.Uri);
         }
     }
 
@@ -516,6 +527,7 @@ public sealed partial class MainWindow : Window
         {
             Title = string.IsNullOrWhiteSpace(node.Title) ? "(无标题)" : node.Title,
             PageIndex = node.PageIndex,
+            Uri = node.Uri,
             Children = node.Children.Select(ToOutlineItem).ToList(),
         };
     }
@@ -639,6 +651,13 @@ public sealed partial class MainWindow : Window
                 ActiveView?.CopySelection();
             }
         });
+        AddAccelerator(VirtualKey.A, VirtualKeyModifiers.Control, () =>
+        {
+            if (!IsTextInputFocused())
+            {
+                ActiveView?.SelectAll();
+            }
+        });
         AddAccelerator(VirtualKey.F11, VirtualKeyModifiers.None, ToggleFullScreen);
     }
 
@@ -669,6 +688,16 @@ public sealed partial class MainWindow : Window
 
         ActiveView?.CopySelection();
         e.Handled = true;
+    }
+
+    private bool IsTextInputFocused()
+    {
+        if (RootLayout.XamlRoot is null)
+        {
+            return false;
+        }
+
+        return FocusManager.GetFocusedElement(RootLayout.XamlRoot) is TextBox;
     }
 
     private void AddAccelerator(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
@@ -868,6 +897,8 @@ public sealed class OutlineItem
     public string Title { get; init; } = string.Empty;
 
     public int PageIndex { get; init; }
+
+    public string? Uri { get; init; }
 
     public List<OutlineItem> Children { get; init; } = new();
 }

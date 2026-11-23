@@ -210,4 +210,29 @@ internal static unsafe partial class PdfiumNative
 
     [LibraryImport(Dll, EntryPoint = "FPDFDest_GetDestPageIndex")]
     internal static partial int DestGetPageIndex(IntPtr document, IntPtr dest);
+
+    [LibraryImport(Dll, EntryPoint = "FPDFDest_GetLocationInPage")]
+    internal static partial int DestGetLocationInPage(
+        IntPtr dest,
+        out int hasX,
+        out int hasY,
+        out int hasZoom,
+        out float x,
+        out float y,
+        out float zoom);
+
+    [LibraryImport(Dll, EntryPoint = "FPDFLink_Enumerate")]
+    internal static partial int LinkEnumerate(IntPtr page, ref int startPos, out IntPtr linkAnnot);
+
+    [LibraryImport(Dll, EntryPoint = "FPDFLink_GetAnnotRect")]
+    internal static partial int LinkGetAnnotRect(IntPtr linkAnnot, out FS_RECTF rect);
+
+    [LibraryImport(Dll, EntryPoint = "FPDFLink_GetDest")]
+    internal static partial IntPtr LinkGetDest(IntPtr document, IntPtr link);
+
+    [LibraryImport(Dll, EntryPoint = "FPDFLink_GetAction")]
+    internal static partial IntPtr LinkGetAction(IntPtr link);
+
+    [LibraryImport(Dll, EntryPoint = "FPDFAction_GetDest")]
+    internal static partial IntPtr ActionGetDest(IntPtr document, IntPtr action);
 }

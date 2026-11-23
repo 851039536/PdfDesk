@@ -22,11 +22,25 @@
 7. `PdfCanvasHost` 只把可见瓦片上传为 `CanvasBitmap`（GPU 窗口 ≤64 张），离屏即释放。
 8. 暗色阅读用 `ColorMatrixEffect`（`-0.9·c + 0.95`）在 GPU 反色，不重渲染、不复制缓存。
 
+## 链接
+
+- `PdfDocument.GetLinks(pageIndex)` 用 `FPDFLink_Enumerate` 列出页面链接，取 `FPDFLink_GetAnnotRect` 的**页面坐标**（PDF 用户空间，原点左下）；
+  目标先看 `FPDFLink_GetDest`，没有再看 `FPDFLink_GetAction`（1=GoTo 取 `FPDFAction_GetDest`，3=URI 取 `FPDFAction_GetURIPath`）。
+- 命中判断在 Core（`PdfLink.FindAt`）：链接按 z 序自底向上枚举，取**最后一个**命中（即视觉最上层）；退化矩形不算命中。
+- UI 侧 `TryGetPagePoint` 把屏幕点换算成页面坐标后命中；悬停画一层淡蓝底并提供手型光标，单击（位移 ≤4 DIP）才跳转，
+  按下后拖开视为拖动，避免选词时误触发。链接列表按页缓存在 `PdfCanvasHost._linkCache`，`Close()` 清空。
+- 光标用 Win32 `LoadCursor`/`SetCursor`：WinUI 3 的 `ScrollViewer` 是 sealed，没有公开的 Cursor 属性，
+  而指针始终落在它上面，`ProtectedCursor` 设在画布上不生效。
+- URI 只放行 http/https/mailto/file（`LinkLauncher`），目录（大纲）里的 URI 条目走同一入口。
+
 ## 选区与复制
 
 - 指针按下时记录 `(page, charIndex)` 锚点，拖动时把目标位置归一化为 `SelectionRange`：
   - 同页：闭区间；跨页：锚点页尾段 + 中间整页 + 目标页头段；倒序拖动自动纠正为阅读顺序。
   - 单次最多 100 页，避免超长拖拽加载过多文本页。
+- 双击选词走 `SelectionRange.ExpandToWord`（字母/数字/下划线为词字符，CJK 汉字属字母，故连续中文算一个词）；
+  Shift+点击保留锚点只改目标；Ctrl+A 从第 1 页选到第 100 页（受 `MaxSelectionPages` 限制）。
+- 拖选过程中只重建高亮矩形，文本在松手/复制时才拼接，避免每次 pointer move 跑 O(字符) 次原生调用。
 - 每页选区矩形按行合并，经与渲染相同的 `PageTransform` 映射；复制文本由 `SelectionTextBuilder` 按页顺序以 `\n` 拼接。
 - 文本页按需创建并在新选择/切换文档时释放。
 - 纯逻辑（范围、文本拼接）有单测/集成测试；鼠标拖选到剪贴板已用 `tools/selection-v2.ps1`（SendInput + 工具栏复制按钮）实测，剪贴板得到整页文本。
@@ -93,7 +107,7 @@ PDFium 官方只保证“并行处理多个文档”，不保证多线程共享�
 
 ## 测试与性能基线
 
-- 单测 19 项：缓存字节计账、LRU、队列优先级、布局、缩放锚点、旋转变换、跨页选区范围。
-- 集成测试 12 项：进程内生成的 2 页 PDF（含 /Rotate 90、大纲、非嵌入 Helvetica 文本）+ 加密 fixture，覆盖打开、密码、文本、搜索、命中、瓦片/整页/缩略图渲染、大纲、跨页复制文本。
+- 单测 29 项：缓存字节计账、LRU、队列优先级、布局、缩放锚点、旋转变换、跨页选区范围、双击选词扩词、链接命中（含重叠取最上层）。
+- 集成测试 15 项：进程内生成的 2 页 PDF（含 /Rotate 90、大纲、非嵌入 Helvetica 文本、URI/内部链接）+ 加密 fixture，覆盖打开、密码、文本、搜索、命中、瓦片/整页/缩略图渲染、大纲、链接注释、跨页复制文本。
 - `PdfDesk.Bench`：2000 页 553 KB 文档打开 75 ms；2000 页 300 MB 文档打开 1745 ms；100 tiles 滚动模拟 27 ms；PrivateBytes 约 93 MB；缓存 77/128 MB。
 - 大文件（300 MB / 2000 页）已用生成文档验证打开与内存；真实扫描件仍需抽样验收。

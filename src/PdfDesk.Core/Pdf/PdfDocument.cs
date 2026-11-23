@@ -270,6 +270,104 @@ public sealed class PdfDocument : IDisposable
         }
     }
 
+    /// <summary>
+    /// Link annotations of a page, in enumeration order (bottom of the z-order first).
+    /// Read-only API: opening the page does not modify the document.
+    /// </summary>
+    public IReadOnlyList<PdfLink> GetLinks(int pageIndex)
+    {
+        EnsureOwnerThread();
+        ThrowIfDisposed();
+
+        var links = new List<PdfLink>();
+        if ((uint)pageIndex >= (uint)PageCount)
+        {
+            return links;
+        }
+
+        IntPtr page = LoadPageHandle(pageIndex);
+        if (page == IntPtr.Zero)
+        {
+            return links;
+        }
+
+        try
+        {
+            int startPos = 0;
+            while (PdfiumNative.LinkEnumerate(page, ref startPos, out IntPtr link) != 0 && link != IntPtr.Zero)
+            {
+                if (PdfiumNative.LinkGetAnnotRect(link, out FS_RECTF rect) == 0)
+                {
+                    continue;
+                }
+
+                int destinationPage = -1;
+                double destinationY = 0;
+                string? uri = null;
+
+                IntPtr dest = PdfiumNative.LinkGetDest(_handle, link);
+                if (dest != IntPtr.Zero)
+                {
+                    destinationPage = PdfiumNative.DestGetPageIndex(_handle, dest);
+                    destinationY = ReadDestY(dest);
+                }
+                else
+                {
+                    IntPtr action = PdfiumNative.LinkGetAction(link);
+                    if (action != IntPtr.Zero)
+                    {
+                        uint actionType = PdfiumNative.ActionGetType(action);
+                        if (actionType == 3)
+                        {
+                            uri = ReadUtf8(_handle, action);
+                        }
+                        else if (actionType == 1)
+                        {
+                            // GoTo action: the destination lives inside the action.
+                            IntPtr actionDest = PdfiumNative.ActionGetDest(_handle, action);
+                            if (actionDest != IntPtr.Zero)
+                            {
+                                destinationPage = PdfiumNative.DestGetPageIndex(_handle, actionDest);
+                                destinationY = ReadDestY(actionDest);
+                            }
+                        }
+                    }
+                }
+
+                var pdfLink = new PdfLink(
+                    Math.Min(rect.left, rect.right),
+                    Math.Min(rect.bottom, rect.top),
+                    Math.Max(rect.left, rect.right),
+                    Math.Max(rect.bottom, rect.top),
+                    destinationPage,
+                    destinationY,
+                    uri);
+
+                if (pdfLink.HasArea)
+                {
+                    links.Add(pdfLink);
+                }
+            }
+        }
+        finally
+        {
+            ClosePageHandle(page);
+        }
+
+        return links;
+    }
+
+    /// <summary>Y coordinate of a destination in page space, or 0 when it only names a page.</summary>
+    private static double ReadDestY(IntPtr dest)
+    {
+        if (PdfiumNative.DestGetLocationInPage(dest, out _, out int hasY, out _, out _, out float y, out _) == 0)
+        {
+            return 0;
+        }
+
+        return hasY != 0 ? y : 0;
+    }
+
     private void ThrowIfDisposed()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

@@ -81,6 +81,8 @@ public sealed partial class PdfTabView : UserControl
 
     public void CopySelection() => CanvasHost.CopySelection();
 
+    public void SelectAll() => CanvasHost.SelectAll();
+
     public void SavePosition() => ViewModel.SavePosition(CanvasHost.VerticalOffset);
 
     public void ZoomFitWidth() => CanvasHost.FitWidth();
