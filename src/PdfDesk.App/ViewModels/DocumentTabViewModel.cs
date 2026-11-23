@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
 using System.Runtime.InteropServices.WindowsRuntime;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Dispatching;
@@ -27,12 +28,24 @@ public readonly record struct HighlightRect(double X, double Y, double Width, do
     }
 }
 
-public sealed record SearchHit(int PageIndex, int CharIndex, int CharCount, string Snippet);
+public sealed record SearchHit(int PageIndex, int CharIndex, int CharCount, string Snippet)
+{
+    public string PageText => $"第 {PageIndex + 1} 页";
+}
+
+public readonly record struct SearchOptions(string Query, bool MatchCase, bool WholeWord);
+
+public readonly record struct SearchProgress(int PagesScanned, int PageCount, int HitCount);
+
+public sealed record SearchResultSet(IReadOnlyList<SearchHit> Hits, int PagesScanned, bool Truncated);
 
 public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
 {
     private const int MaxRejectedTiles = 4096;
     private const int MaxCachedThumbnails = 400;
+    /// <summary>结果上限，防止在超大文档里搜单个字符时撑爆列表。</summary>
+    private const int MaxSearchHits = 5000;
+    private const int MaxMatchesPerPage = 200;
 
     private readonly string _path;
     private readonly string? _password;
@@ -116,6 +129,11 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
     public string? Password => _password;
 
     public IReadOnlyList<SearchHit> SearchHits => _searchHits;
+
+    /// <summary>Bound directly by the search result list.</summary>
+    public ObservableCollection<SearchHit> SearchResults { get; } = new();
+
+    public bool SearchTruncated { get; private set; }
 
     public int CurrentHitIndex => _currentHitIndex;
 
@@ -366,22 +384,32 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         RepaintRequested?.Invoke();
     }
 
-    public async Task<IReadOnlyList<SearchHit>> SearchAsync(string query, CancellationToken cancellationToken)
+    public async Task<SearchResultSet> SearchAsync(
+        SearchOptions options,
+        IProgress<SearchProgress>? progress,
+        CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(query))
+        if (string.IsNullOrWhiteSpace(options.Query))
         {
-            return [];
+            return new SearchResultSet([], 0, false);
         }
 
         return await Task.Run(() =>
         {
             var results = new List<SearchHit>();
+            int pagesScanned = 0;
+            bool truncated = false;
             using PdfDocument document = PdfDocument.Open(_path, _password);
-            for (int pageIndex = 0; pageIndex < document.PageCount && results.Count < 1000; pageIndex++)
+            for (int pageIndex = 0; pageIndex < document.PageCount; pageIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                pagesScanned = pageIndex + 1;
                 using PdfTextPage textPage = document.CreateTextPage(pageIndex);
-                foreach (PdfTextMatch match in textPage.Find(query, limit: 50))
+                foreach (PdfTextMatch match in textPage.Find(
+                    options.Query,
+                    options.MatchCase,
+                    options.WholeWord,
+                    MaxMatchesPerPage))
                 {
                     int snippetCount = Math.Min(match.CharCount + 40, textPage.CharCount - match.CharIndex);
                     string snippet = textPage.GetText(match.CharIndex, Math.Max(0, snippetCount))
@@ -389,17 +417,41 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
                         .Replace('\n', ' ')
                         .Trim();
                     results.Add(new SearchHit(pageIndex, match.CharIndex, match.CharCount, snippet));
+                    if (results.Count >= MaxSearchHits)
+                    {
+                        truncated = true;
+                        break;
+                    }
+                }
+
+                if (truncated)
+                {
+                    break;
+                }
+
+                // 每页都报进度会把 UI 线程刷爆；按页数间隔节流，命中数变化时补报一次。
+                if (progress is not null && (pagesScanned % 16 == 0 || pagesScanned == document.PageCount))
+                {
+                    progress.Report(new SearchProgress(pagesScanned, document.PageCount, results.Count));
                 }
             }
 
-            return (IReadOnlyList<SearchHit>)results;
+            progress?.Report(new SearchProgress(pagesScanned, document.PageCount, results.Count));
+            return new SearchResultSet(results, pagesScanned, truncated);
         }, cancellationToken);
     }
 
-    public void SetSearchResults(IReadOnlyList<SearchHit> hits)
+    public void SetSearchResults(IReadOnlyList<SearchHit> hits, bool truncated = false)
     {
         _searchHits.Clear();
         _searchHits.AddRange(hits);
+        SearchResults.Clear();
+        foreach (SearchHit hit in hits)
+        {
+            SearchResults.Add(hit);
+        }
+
+        SearchTruncated = truncated;
         _currentHitIndex = hits.Count > 0 ? 0 : -1;
         _searchVersion++;
         _highlightCache.Clear();
@@ -409,6 +461,8 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
     public void ClearSearch()
     {
         _searchHits.Clear();
+        SearchResults.Clear();
+        SearchTruncated = false;
         _currentHitIndex = -1;
         _searchVersion++;
         _highlightCache.Clear();
@@ -422,9 +476,20 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        _currentHitIndex = (_currentHitIndex + direction + _searchHits.Count) % _searchHits.Count;
+        return MoveSearchTo((_currentHitIndex + direction + _searchHits.Count) % _searchHits.Count);
+    }
+
+    /// <summary>Activates a specific hit (result list click).</summary>
+    public SearchHit? MoveSearchTo(int index)
+    {
+        if (index < 0 || index >= _searchHits.Count)
+        {
+            return null;
+        }
+
+        _currentHitIndex = index;
         _highlightCache.Clear();
-        SearchHit hit = _searchHits[_currentHitIndex];
+        SearchHit hit = _searchHits[index];
         SearchHitActivated?.Invoke(hit);
         RepaintRequested?.Invoke();
         return hit;

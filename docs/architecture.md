@@ -22,6 +22,17 @@
 7. `PdfCanvasHost` 只把可见瓦片上传为 `CanvasBitmap`（GPU 窗口 ≤64 张），离屏即释放。
 8. 暗色阅读用 `ColorMatrixEffect`（`-0.9·c + 0.95`）在 GPU 反色，不重渲染、不复制缓存。
 
+## 搜索
+
+- `DocumentTabViewModel.SearchAsync(SearchOptions, IProgress<SearchProgress>, ct)`：在 `Task.Run` 里**新开一个文档**逐页
+  `PdfTextPage.Find(query, matchCase, wholeWord, limit)`，每页最多 200 条、全局最多 5000 条（到达上限置 `Truncated`，
+  状态栏显示「结果已截断」）。
+- 进度按 16 页节流上报；`PdfTabView` 再用 180ms 时间节流写 `SearchStatus`，避免刷爆 LiveRegion。
+- 结果放在 `ObservableCollection<SearchHit>`（`SearchHit.PageText` 给列表显示页码），直接作为搜索栏下方 ListView 的数据源；
+  点行 → `MoveSearchTo(index)` → 触发 `SearchHitActivated` → 按命中 char box 的 y 滚动到命中行。
+- F3 / ↑↓ / Enter（关键字未变时）都是「下一处」，Shift+F3 是「上一处」；Enter 在关键字变化后重新全文搜索。
+- 高亮矩形按页缓存在 `_highlightCache`（key = 搜索版本 + unitsPerPoint），换命中只清缓存不重搜文本。
+
 ## 链接
 
 - `PdfDocument.GetLinks(pageIndex)` 用 `FPDFLink_Enumerate` 列出页面链接，取 `FPDFLink_GetAnnotRect` 的**页面坐标**（PDF 用户空间，原点左下）；
@@ -108,6 +119,7 @@ PDFium 官方只保证“并行处理多个文档”，不保证多线程共享�
 ## 测试与性能基线
 
 - 单测 29 项：缓存字节计账、LRU、队列优先级、布局、缩放锚点、旋转变换、跨页选区范围、双击选词扩词、链接命中（含重叠取最上层）。
-- 集成测试 15 项：进程内生成的 2 页 PDF（含 /Rotate 90、大纲、非嵌入 Helvetica 文本、URI/内部链接）+ 加密 fixture，覆盖打开、密码、文本、搜索、命中、瓦片/整页/缩略图渲染、大纲、链接注释、跨页复制文本。
+- 集成测试 16 项：进程内生成的 2 页 PDF（含 /Rotate 90、大纲、非嵌入 Helvetica 文本、URI/内部链接）+ 加密 fixture，覆盖打开、密码、文本、搜索（含大小写/全词）、命中、瓦片/整页/缩略图渲染、大纲、链接注释、跨页复制文本。
+- 集成测试在 `AssemblyInfo.cs` 里**关闭并行**：PDFium 是原生库，多个测试类并行打开/关闭文档偶发让 testhost 原生崩溃（串行后连跑稳定）。
 - `PdfDesk.Bench`：2000 页 553 KB 文档打开 75 ms；2000 页 300 MB 文档打开 1745 ms；100 tiles 滚动模拟 27 ms；PrivateBytes 约 93 MB；缓存 77/128 MB。
 - 大文件（300 MB / 2000 页）已用生成文档验证打开与内存；真实扫描件仍需抽样验收。

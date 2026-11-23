@@ -11,6 +11,7 @@
     <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -19,9 +20,11 @@
             Padding="8,6"
             Background="{ThemeResource LayerFillColorDefaultBrush}"
             Visibility="Collapsed">
-            <Grid ColumnSpacing="8">
+            <Grid ColumnSpacing="6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" MinWidth="160" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -33,37 +36,93 @@
                     AutomationProperties.AutomationId="SearchBox"
                     AutomationProperties.Name="搜索内容"
                     KeyDown="OnSearchKeyDown"
-                    PlaceholderText="搜索全文，Enter 搜索，Esc 关闭" />
-                <Button
+                    PlaceholderText="搜索全文，Enter 搜索/下一处，Esc 关闭" />
+                <ToggleButton
+                    x:Name="CaseToggle"
                     Grid.Column="1"
+                    AutomationProperties.AutomationId="SearchCaseToggle"
+                    AutomationProperties.Name="区分大小写"
+                    Click="OnSearchOptionClick"
+                    ToolTipService.ToolTip="区分大小写"
+                    Content="Aa" />
+                <ToggleButton
+                    x:Name="WordToggle"
+                    Grid.Column="2"
+                    AutomationProperties.AutomationId="SearchWordToggle"
+                    AutomationProperties.Name="全词匹配"
+                    Click="OnSearchOptionClick"
+                    ToolTipService.ToolTip="全词匹配"
+                    Content="全词" />
+                <Button
+                    Grid.Column="3"
                     AutomationProperties.AutomationId="SearchButton"
                     AutomationProperties.Name="执行搜索"
                     Click="OnSearchClick"
                     Content="搜索" />
                 <TextBlock
                     x:Name="SearchStatus"
-                    Grid.Column="2"
+                    Grid.Column="4"
                     AutomationProperties.AutomationId="SearchStatus"
                     AutomationProperties.LiveSetting="Polite"
-                    VerticalAlignment="Center" />
+                    VerticalAlignment="Center"
+                    FontSize="12"
+                    TextTrimming="CharacterEllipsis" />
                 <Button
-                    Grid.Column="3"
+                    Grid.Column="5"
                     AutomationProperties.AutomationId="SearchPrevButton"
                     Click="OnPrevClick"
                     Content="上一处" />
                 <Button
-                    Grid.Column="4"
+                    Grid.Column="6"
                     AutomationProperties.AutomationId="SearchNextButton"
                     Click="OnNextClick"
                     Content="下一处" />
                 <Button
-                    Grid.Column="5"
+                    Grid.Column="7"
                     AutomationProperties.AutomationId="SearchCloseButton"
                     Click="OnCloseSearchClick"
                     Content="关闭" />
             </Grid>
         </Border>
 
-        <controls:PdfCanvasHost x:Name="CanvasHost" Grid.Row="1" />
+        <Border
+            x:Name="ResultsPanel"
+            Grid.Row="1"
+            MaxHeight="210"
+            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+            BorderThickness="0,1,0,1"
+            Visibility="Collapsed">
+            <ListView
+                x:Name="ResultList"
+                AutomationProperties.AutomationId="SearchResultList"
+                AutomationProperties.Name="搜索结果"
+                SelectionChanged="OnResultSelectionChanged"
+                SelectionMode="Single">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Padding="2,3" ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="64" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                AutomationProperties.Name="{Binding PageText}"
+                                FontSize="11"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                Text="{Binding PageText}" />
+                            <TextBlock
+                                Grid.Column="1"
+                                FontSize="12"
+                                Text="{Binding Snippet}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Border>
+
+        <controls:PdfCanvasHost x:Name="CanvasHost" Grid.Row="2" />
     </Grid>
 </UserControl>

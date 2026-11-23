@@ -58,6 +58,30 @@ public sealed class PdfiumIntegrationTests
     }
 
     [Fact]
+    public void SearchRespectsCaseAndWholeWordFlags()
+    {
+        string path = PdfFixtureFactory.WriteTempFile();
+        try
+        {
+            using PdfDocument document = PdfDocument.Open(path);
+            using PdfTextPage textPage = document.CreateTextPage(0);
+
+            // 文本是 "Hello PdfDesk 2026"：全大写的 PDF 只在忽略大小写时命中。
+            Assert.Empty(textPage.Find("PDF", matchCase: true));
+            Assert.Single(textPage.Find("PDF", matchCase: false));
+
+            // 整词匹配排除 "search" 之外的 "sear" 片段。
+            Assert.Empty(textPage.Find("sear", wholeWord: true));
+            Assert.Single(textPage.Find("sear", wholeWord: false));
+            Assert.Single(textPage.Find("search", wholeWord: true));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void CharBoxUsesPdfPageCoordinates()
     {
         string path = PdfFixtureFactory.WriteTempFile();
