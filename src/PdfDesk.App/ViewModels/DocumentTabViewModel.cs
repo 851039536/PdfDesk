@@ -46,6 +46,10 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
     /// <summary>结果上限，防止在超大文档里搜单个字符时撑爆列表。</summary>
     private const int MaxSearchHits = 5000;
     private const int MaxMatchesPerPage = 200;
+    // 页信息分块读取：首批小一点让首屏尽快出来，之后按低优先级块补完。
+    private const int InitialPageInfoBatch = 160;
+    private const int PageInfoBatch = 128;
+    private const int PageInfoLayoutRefresh = 512;
 
     private readonly string _path;
     private readonly string? _password;
@@ -61,14 +65,21 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
     private readonly Dictionary<int, (int Version, double UnitsPerPoint, List<HighlightRect> Rects)> _highlightCache = new();
     private readonly object _thumbnailGate = new();
     private readonly List<SearchHit> _searchHits = new();
-    private readonly double _maxPageDimensionPoints;
+    private readonly System.Diagnostics.Stopwatch _pageInfoStopwatch = new();
 
     private Thread? _thumbnailThread;
     private int _searchVersion;
     private int _currentHitIndex = -1;
+    private int _pageInfosAtLastLayoutRefresh;
+    private double _maxPageDimensionPoints;
     private bool _disposed;
 
-    public DocumentTabViewModel(string path, string? password, AppStateStore store, ReadingPosition? position = null)
+    private DocumentTabViewModel(
+        string path,
+        string? password,
+        AppStateStore store,
+        ReadingPosition? position,
+        PdfDocument document)
     {
         _path = path;
         _password = password;
@@ -76,8 +87,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         _dispatcher = DispatcherQueue.GetForCurrentThread()
             ?? throw new InvalidOperationException("DocumentTabViewModel must be created on the UI thread.");
 
-        Document = PdfDocument.Open(path, password);
-        App.Log("PdfDocument opened");
+        Document = document;
         Title = Document.Metadata.Title ?? Path.GetFileNameWithoutExtension(path);
         _maxPageDimensionPoints = Document.Pages.Count == 0
             ? 612
@@ -102,6 +112,114 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         RestorePosition = position;
     }
 
+    /// <summary>Opens with all page boxes resolved (render workers, search, thumbnails, tests).</summary>
+    public static DocumentTabViewModel Open(
+        string path,
+        string? password,
+        AppStateStore store,
+        ReadingPosition? position = null)
+    {
+        return new DocumentTabViewModel(path, password, store, position, PdfDocument.Open(path, password));
+    }
+
+    /// <summary>
+    /// Opens the document header plus the first page batch, then resolves the remaining
+    /// page boxes on low-priority dispatcher turns. Large documents become interactive
+    /// immediately instead of freezing the UI for the whole page-info scan.
+    /// </summary>
+    public static DocumentTabViewModel OpenIncremental(
+        string path,
+        string? password,
+        AppStateStore store,
+        ReadingPosition? position = null)
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        PdfDocument document = PdfDocument.OpenLazy(path, password);
+        App.Log($"document header opened in {stopwatch.ElapsedMilliseconds} ms, pages={document.PageCount}");
+
+        DocumentTabViewModel model;
+        try
+        {
+            model = new DocumentTabViewModel(path, password, store, position, document);
+        }
+        catch
+        {
+            document.Dispose();
+            throw;
+        }
+
+        model.LoadInitialPageInfos();
+        model.QueueNextPageInfoBatch();
+        return model;
+    }
+
+    private void LoadInitialPageInfos()
+    {
+        _pageInfoStopwatch.Restart();
+        Document.LoadPageInfos(InitialPageInfoBatch);
+        RefreshLayoutForPageInfos();
+        App.Log($"page infos first batch {Document.LoadedPageInfoCount}/{PageCount} in {_pageInfoStopwatch.ElapsedMilliseconds} ms");
+    }
+
+    private void QueueNextPageInfoBatch()
+    {
+        if (_disposed || Document.PageInfosComplete)
+        {
+            return;
+        }
+
+        // Low priority: input and rendering always win over page bookkeeping.
+        _dispatcher.TryEnqueue(DispatcherQueuePriority.Low, LoadNextPageInfoBatch);
+    }
+
+    private void LoadNextPageInfoBatch()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (Document.PageInfosComplete)
+        {
+            CompletePageInfoLoading();
+            return;
+        }
+
+        int loaded = Document.LoadPageInfos(PageInfoBatch);
+        if (loaded == 0 || Document.PageInfosComplete)
+        {
+            CompletePageInfoLoading();
+            return;
+        }
+
+        if (Document.LoadedPageInfoCount - _pageInfosAtLastLayoutRefresh >= PageInfoLayoutRefresh)
+        {
+            RefreshLayoutForPageInfos();
+        }
+
+        PageInfoProgressChanged?.Invoke();
+        QueueNextPageInfoBatch();
+    }
+
+    private void CompletePageInfoLoading()
+    {
+        RefreshLayoutForPageInfos();
+        App.Log($"page infos loaded {Document.LoadedPageInfoCount}/{PageCount} in {_pageInfoStopwatch.ElapsedMilliseconds} ms");
+    }
+
+    private void RefreshLayoutForPageInfos()
+    {
+        _pageInfosAtLastLayoutRefresh = Document.LoadedPageInfoCount;
+        if (Document.Pages.Count > 0)
+        {
+            _maxPageDimensionPoints = Document.Pages.Max(p => Math.Max(p.RawWidthPoints, p.RawHeightPoints));
+        }
+
+        Layout.Refresh();
+        LayoutChanged?.Invoke();
+        PageInfoProgressChanged?.Invoke();
+    }
+
     public PdfDocument Document { get; }
 
     public PageLayoutEngine Layout { get; }
@@ -117,6 +235,11 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
     public string Title { get; }
 
     public int PageCount => Document.PageCount;
+
+    /// <summary>False while the page boxes are still being read in the background.</summary>
+    public bool PageInfosComplete => Document.PageInfosComplete;
+
+    public int LoadedPageInfoCount => Document.LoadedPageInfoCount;
 
     public double Zoom { get; private set; }
 
@@ -140,6 +263,9 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
     public event Action? RepaintRequested;
 
     public event Action? LayoutChanged;
+
+    /// <summary>Raised while page boxes are still being read in the background.</summary>
+    public event Action? PageInfoProgressChanged;
 
     public event Action<SearchHit>? SearchHitActivated;
 

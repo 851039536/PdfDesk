@@ -33,6 +33,39 @@ public sealed class PdfiumIntegrationTests
     }
 
     [Fact]
+    public void LazyOpenMatchesFullOpenAfterLoadingPageInfos()
+    {
+        string path = PdfFixtureFactory.WriteTempFile();
+        try
+        {
+            using PdfDocument full = PdfDocument.Open(path);
+            using PdfDocument lazy = PdfDocument.OpenLazy(path);
+
+            Assert.Equal(full.PageCount, lazy.PageCount);
+            Assert.False(lazy.PageInfosComplete);
+
+            int loaded = full.PageCount > 0 ? 1 : 0; // 第 1 页在头部阶段已读
+            while (!lazy.PageInfosComplete)
+            {
+                loaded += lazy.LoadPageInfos(1);
+            }
+
+            Assert.Equal(full.PageCount, loaded);
+            for (int i = 0; i < full.PageCount; i++)
+            {
+                Assert.Equal(full.Pages[i].WidthPoints, lazy.Pages[i].WidthPoints);
+                Assert.Equal(full.Pages[i].HeightPoints, lazy.Pages[i].HeightPoints);
+                Assert.Equal(full.Pages[i].Rotation, lazy.Pages[i].Rotation);
+                Assert.Equal(full.Pages[i].Label, lazy.Pages[i].Label);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ExtractsTextAndFindsMatches()
     {
         string path = PdfFixtureFactory.WriteTempFile();

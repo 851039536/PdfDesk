@@ -99,11 +99,12 @@ public sealed partial class MainWindow : Window
         {
             try
             {
-                var viewModel = new DocumentTabViewModel(
+                var viewModel = DocumentTabViewModel.OpenIncremental(
                     Path.GetFullPath(path),
                     password,
                     _store,
                     _store.GetPosition(path));
+                viewModel.PageInfoProgressChanged += UpdateStatus;
                 App.Log("document view model created");
 
                 var view = new PdfTabView(viewModel);
@@ -390,7 +391,8 @@ public sealed partial class MainWindow : Window
         {
             try
             {
-                var viewModel = new DocumentTabViewModel(path, password, _store, position);
+                var viewModel = DocumentTabViewModel.OpenIncremental(path, password, _store, position);
+                viewModel.PageInfoProgressChanged += UpdateStatus;
                 var view = new PdfTabView(viewModel);
                 view.SetDark(_store.Settings.DarkReading);
                 viewModel.DarkReading = _store.Settings.DarkReading;
@@ -742,6 +744,11 @@ public sealed partial class MainWindow : Window
         // 滚动时每帧都写 LiveRegion 会让读屏器和布局白跑；文本没变就不赋值。
         string status =
             $"第 {document.CurrentPage + 1} / {document.PageCount} 页 · {document.Zoom * 100:0}% · {document.Title}";
+        if (!document.PageInfosComplete)
+        {
+            status += $" · 解析页信息 {document.LoadedPageInfoCount}/{document.PageCount}";
+        }
+
         if (StatusText.Text != status)
         {
             StatusText.Text = status;

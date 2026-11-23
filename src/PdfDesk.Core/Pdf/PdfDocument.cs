@@ -8,10 +8,11 @@ public sealed class PdfDocument : IDisposable
     private readonly PdfFileAccess _file;
     private readonly IntPtr _handle;
     private readonly int _ownerThreadId;
-    private readonly PdfPageInfo[] _pages;
+    private PdfPageInfo[] _pages;
+    private int _loadedPageInfoCount;
     private bool _disposed;
 
-    private PdfDocument(string path, string? password)
+    private PdfDocument(string path, string? password, bool deferPageInfos)
     {
         PdfiumLibrary.EnsureInitialized();
         Path = path;
@@ -30,24 +31,21 @@ public sealed class PdfDocument : IDisposable
             Permissions = PdfiumNative.GetDocPermissions(_handle);
             SecurityHandlerRevision = PdfiumNative.GetSecurityHandlerRevision(_handle);
 
+            // 先用第 1 页的尺寸填占位，延迟模式下调用方再分块补齐。
+            // （绝大多数 PDF 每页同尺寸，占位不会让布局在补齐时跳动。）
+            PdfPageInfo prototype = PageCount > 0 ? ReadPageInfo(0) : new PdfPageInfo(0, 612, 792, 0, null);
             _pages = new PdfPageInfo[PageCount];
             for (int i = 0; i < PageCount; i++)
             {
-                if (PdfiumNative.GetPageSizeByIndexF(_handle, i, out FS_SIZEF size) == 0)
-                {
-                    size.width = 612f;
-                    size.height = 792f;
-                }
+                _pages[i] = i == 0
+                    ? prototype
+                    : new PdfPageInfo(i, prototype.WidthPoints, prototype.HeightPoints, prototype.Rotation, null);
+            }
 
-                int rotation = 0;
-                IntPtr page = PdfiumNative.LoadPage(_handle, i);
-                if (page != IntPtr.Zero)
-                {
-                    rotation = PdfiumNative.PageGetRotation(page) & 3;
-                    PdfiumNative.ClosePage(page);
-                }
-
-                _pages[i] = new PdfPageInfo(i, size.width, size.height, rotation, ReadPageLabel(i));
+            _loadedPageInfoCount = PageCount > 0 ? 1 : 0;
+            if (!deferPageInfos)
+            {
+                LoadAllPageInfos();
             }
 
             Metadata = ReadMetadata();
@@ -66,7 +64,45 @@ public sealed class PdfDocument : IDisposable
 
     public static PdfDocument Open(string path, string? password = null)
     {
-        return new PdfDocument(path, password);
+        return new PdfDocument(path, password, deferPageInfos: false);
+    }
+
+    /// <summary>
+    /// Opens the header only (page count, metadata, first page size). The caller must
+    /// finish with <see cref="LoadPageInfos"/> on the same thread — used by the UI to
+    /// keep large documents responsive while page boxes are read in chunks.
+    /// </summary>
+    public static PdfDocument OpenLazy(string path, string? password = null)
+    {
+        return new PdfDocument(path, password, deferPageInfos: true);
+    }
+
+    public bool PageInfosComplete => _loadedPageInfoCount >= PageCount;
+
+    public int LoadedPageInfoCount => _loadedPageInfoCount;
+
+    /// <summary>Reads up to <paramref name="count"/> page infos. Returns how many were loaded.</summary>
+    public int LoadPageInfos(int count)
+    {
+        EnsureOwnerThread();
+        ThrowIfDisposed();
+
+        int loaded = 0;
+        while (loaded < count && _loadedPageInfoCount < PageCount)
+        {
+            _pages[_loadedPageInfoCount] = ReadPageInfo(_loadedPageInfoCount);
+            _loadedPageInfoCount++;
+            loaded++;
+        }
+
+        return loaded;
+    }
+
+    public void LoadAllPageInfos()
+    {
+        while (LoadPageInfos(256) > 0)
+        {
+        }
     }
 
     public string Path { get; }
@@ -180,6 +216,25 @@ public sealed class PdfDocument : IDisposable
         }
 
         return new PdfOutlineNode(title, pageIndex, uri, children);
+    }
+
+    private PdfPageInfo ReadPageInfo(int index)
+    {
+        if (PdfiumNative.GetPageSizeByIndexF(_handle, index, out FS_SIZEF size) == 0)
+        {
+            size.width = 612f;
+            size.height = 792f;
+        }
+
+        int rotation = 0;
+        IntPtr page = PdfiumNative.LoadPage(_handle, index);
+        if (page != IntPtr.Zero)
+        {
+            rotation = PdfiumNative.PageGetRotation(page) & 3;
+            PdfiumNative.ClosePage(page);
+        }
+
+        return new PdfPageInfo(index, size.width, size.height, rotation, ReadPageLabel(index));
     }
 
     private string? ReadPageLabel(int index)
