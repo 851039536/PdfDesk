@@ -43,6 +43,13 @@ public class PdfDeskAutoScrollInput {
     public const uint LEFTUP = 0x0004;
     public const uint ABSOLUTE = 0x8000;
 
+    public static PdfDeskAutoScrollUi.INPUT Wheel(int x, int y, int delta) {
+        var input = Mouse(0x0800, x, y);
+        input.mi.mouseData = (uint)delta;
+        input.mi.dwFlags = 0x0800 | 0x8000;
+        return input;
+    }
+
     public static PdfDeskAutoScrollUi.INPUT Mouse(uint flags, int x, int y) {
         int screenW = Math.Max(1, PdfDeskAutoScrollUi.GetSystemMetrics(0) - 1);
         int screenH = Math.Max(1, PdfDeskAutoScrollUi.GetSystemMetrics(1) - 1);
@@ -149,6 +156,18 @@ if ($text -like '*Rotated page content*') {
     Write-Output 'PASS: selection extended into page 2 via edge auto-scroll'
 } else {
     Write-Output 'FAIL: selection did not reach page 2'
+}
+
+# 通过页码框回到第 1 页，让刚选中的第 1 页文字（蓝底高亮）出现在可视区里再截图。
+Force-Foreground $handle
+$nodeRoot = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+$pageBox = Find-ById $nodeRoot 'PageBox'
+if ($null -ne $pageBox) {
+    $pageBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('1')
+    $pageBox.SetFocus()
+    Start-Sleep -Milliseconds 200
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Start-Sleep -Milliseconds 900
 }
 
 $status = Find-ById $root 'StatusText'

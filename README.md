@@ -119,7 +119,7 @@ WinUI 3 (TabView / CommandBar / 侧栏)
 - **渲染线程数为 1**：实测两个并发 worker 会让非嵌入中文字体的系统回退互相干扰，整页变空白；单 worker 渲染中文正常。
 - CPU 瓦片缓存是唯一权威；GPU 只保留可见窗口（≤64 张位图）。
 
-细节与已踩坑见 [docs/architecture.md](docs/architecture.md)。
+细节与已踩坑见 [docs/architecture.md](docs/architecture.md)；历史改动归档见 [docs/archive/](docs/archive/)。
 
 ## 已知限制 / 待真机确认
 
