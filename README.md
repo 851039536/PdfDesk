@@ -39,12 +39,30 @@ dotnet run --project tools/PdfDesk.Bench -- samples/sample.pdf
 
 ## 打包
 
+一键打包（构建 → 单测 → 集成测试 → 发布 → 带版本号的 zip + sha256 → 用发布版 exe 做冒烟启动）：
+
+```bash
+package.cmd                                                # 双击也可以
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1 -SkipTests -OpenFolder
+```
+
+产物：
+
+- `dist/PdfDesk-<version>-win-x64.zip`（约 85 MB）+ 同名 `.sha256`
+- `dist/PdfDesk-win-x64/Release/`（约 231 MB，解压即用）
+
+版本号取自 `PdfDesk.App.csproj` 的 `<Version>`；脚本会读它来命名 zip。任一环节失败（构建/测试/发布/冒烟）都会以非零退出码结束，可用于 CI。
+
+只做发布、不做测试与冒烟：
+
 ```bash
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/publish.ps1
 ```
 
-产物：`dist/PdfDesk-win-x64/Release/` 与 `dist/PdfDesk-win-x64-Release.zip`（约 101 MB）。
-WinUI 非打包发布可能漏掉编译后的 XAML（`.xbf`、`.pri`），`publish.ps1` 会从 Release 构建输出补齐；发布后必须用 `smoke.ps1 -ExePath <发布版 exe>` 验证。
+`publish.ps1` 负责：`dotnet publish -r win-x64 --self-contained`、补齐 WinUI 漏掉的 `.xbf`/`.pri`、去掉 Windows App SDK 带入的
+`onnxruntime.dll`/`DirectML.dll`（约省 40 MB）、写入包内 `README.txt`、打 zip。
+WinUI 非打包发布可能漏掉编译后的 XAML，所以必须用 `smoke.ps1 -ExePath <发布版 exe>` 验证。
 
 ## 注册到 PDF 的“打开方式”
 
@@ -71,7 +89,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\register-file-associat
 - `tools/autoscroll-verify.ps1`：拖选到视口底边并保持，验证边缘自动滚动把选区延伸到第 2 页。
 - `tools/password-verify.ps1`：加密 PDF 密码框（错误密码保持弹窗、正确密码打开）。
 - `tools/picker-verify.ps1`：Ctrl+O 文件选择框，前台化后输入路径并打开为新标签。
-- `tools/publish.ps1`：自包含发布 + zip。
+- `tools/publish.ps1`：自包含发布 + 精简 + 包内说明 + zip。
+- `tools/package.ps1`：一键打包（构建/测试/发布/版本化 zip + sha256/冒烟），配套根目录 `package.cmd`。
 
 样例生成：
 

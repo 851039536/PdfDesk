@@ -741,6 +741,14 @@ public sealed partial class MainWindow : Window
             _suppressZoomChanged = false;
         }
 
+        // 适应宽度/Ctrl+滚轮会得到 87% 这类非预设比例，ComboBox 没有匹配项时显示空白；
+        // 用占位文本把实际比例显示出来。
+        string zoomText = $"{document.Zoom * 100:0}%";
+        if (preset < 0 && ZoomBox.PlaceholderText != zoomText)
+        {
+            ZoomBox.PlaceholderText = zoomText;
+        }
+
         // 滚动时每帧都写 LiveRegion 会让读屏器和布局白跑；文本没变就不赋值。
         string status =
             $"第 {document.CurrentPage + 1} / {document.PageCount} 页 · {document.Zoom * 100:0}% · {document.Title}";
