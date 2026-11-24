@@ -3,12 +3,18 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
+    <!--
+        KeyboardAcceleratorPlacementMode=Hidden：加速键挂在铺满窗口的根 Grid 上，
+        WinUI 会把「Ctrl+O」这类快捷键提示画在鼠标附近，且文件对话框关闭后提示会卡住不消失。
+        工具栏按钮的快捷键说明写在各自的 ToolTipService.ToolTip 里，不需要框架再补一份。
+    -->
     <Grid
         x:Name="RootLayout"
         AllowDrop="True"
         Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
         DragOver="OnDragOver"
-        Drop="OnDrop">
+        Drop="OnDrop"
+        KeyboardAcceleratorPlacementMode="Hidden">
 
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />

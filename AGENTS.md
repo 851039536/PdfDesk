@@ -26,6 +26,8 @@ dotnet test tests/PdfDesk.Integration.Tests/PdfDesk.Integration.Tests.csproj
 - **冷启动**：启动路径不做 PDFium 初始化、不建 CanvasControl、不扫描最近文件。
 - **配置单一来源**：缓存上限、优先级、瓦片大小只在一个常量/设置处定义，展示与调度自动派生。
 - **异常边界**：PDFium 原生崩溃不可捕获；托管调用必须 try/catch 并写 `%LOCALAPPDATA%\PdfDesk\startup.log`，不要让 UI 线程异常直接崩掉。
+- **程序图标**：唯一来源是 `src/PdfDesk.App/Assets/AppIcon.ico`（由 `tools/make-icon.py` 生成），csproj 的 `ApplicationIcon` 管 exe 资源、`MainWindow.ApplyWindowIcon` 管标题栏/任务栏；改图标后要重新 publish，并用资源查看确认 exe 里 `RT_GROUP_ICON` 已更新。
+- **加速键提示**：快捷键统一注册在 `RootLayout.KeyboardAccelerators`，该 Grid 铺满窗口，WinUI 会把「Ctrl+O」这类提示画在鼠标处、且文件对话框关闭后会卡住不消失。根 Grid 必须保持 `KeyboardAcceleratorPlacementMode="Hidden"`；快捷键说明只写在按钮自己的 `ToolTipService.ToolTip` 里。
 - **初始打开弹框**：窗口刚激活时 `XamlRoot` 可能为空；弹 ContentDialog 前必须 `await EnsureXamlRootAsync()`（密码框、错误提示都走这里）。
 
 ## 发布

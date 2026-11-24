@@ -91,6 +91,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\register-file-associat
 - `tools/picker-verify.ps1`：Ctrl+O 文件选择框，前台化后输入路径并打开为新标签。
 - `tools/publish.ps1`：自包含发布 + 精简 + 包内说明 + zip。
 - `tools/package.ps1`：一键打包（构建/测试/发布/版本化 zip + sha256/冒烟），配套根目录 `package.cmd`。
+- `tools/make-icon.py`：重新生成 `src/PdfDesk.App/Assets/AppIcon.ico`（16–256 px 逐尺寸绘制后打包，需 Pillow）；
+  `--compare <目录>` 输出 paper/fold/stack 三方案对比图，默认采用 `fold`。
 
 样例生成：
 

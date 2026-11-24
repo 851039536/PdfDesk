@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
         _store = store;
         InitializeComponent();
         Title = "PdfDesk";
+        ApplyWindowIcon();
         ThumbList.ItemsSource = _thumbnails;
 
         ApplyTheme(store.Settings.Theme);
@@ -68,8 +69,29 @@ public sealed partial class MainWindow : Window
         Closed += OnClosed;
     }
 
-    private PdfTabView? ActiveView => Tabs.SelectedItem is TabViewItem { Content: PdfTabView view } ? view : null;
+    // 无包 WinUI 3 应用不会自动把 exe 图标画到标题栏，这里显式设置，
+    // 顺带保证任务栏、Alt-Tab 与 exe 资源使用同一个图标。
+    private void ApplyWindowIcon()
+    {
+        try
+        {
+            string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+            if (File.Exists(iconPath))
+            {
+                AppWindow.SetIcon(iconPath);
+            }
+            else
+            {
+                App.Log("App icon missing: " + iconPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log("SetIcon failed: " + ex.Message);
+        }
+    }
 
+    private PdfTabView? ActiveView => Tabs.SelectedItem is TabViewItem { Content: PdfTabView view } ? view : null;
     private static bool Diagnostics => Environment.GetEnvironmentVariable("PDFDESK_DIAG") == "1";
 
     private DocumentTabViewModel? ActiveDocument => ActiveView?.ViewModel;
