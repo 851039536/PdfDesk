@@ -298,7 +298,9 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         }
 
         int generation = Scheduler.Generation;
-        for (int pageIndex = Math.Max(0, first - 1); pageIndex <= Math.Min(PageCount - 1, last + 1); pageIndex++)
+        int prefetchFirst = Math.Max(0, first - 1);
+        int prefetchLast = Math.Min(PageCount - 1, last + 1);
+        for (int pageIndex = prefetchFirst; pageIndex <= prefetchLast; pageIndex++)
         {
             PdfPageInfo info = Document.Pages[pageIndex];
             PageRect rect = Layout.GetPageRect(pageIndex);
@@ -322,40 +324,74 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
                 endColumn = Math.Clamp((int)Math.Floor(xEnd / dipPerTile), 0, columns - 1);
             }
 
-            double pageTopInView = rect.Top - offset;
-            int startRow = Math.Clamp((int)Math.Floor(Math.Max(0, -pageTopInView) / dipPerTile), 0, rows - 1);
-            int endRow = Math.Clamp((int)Math.Floor(Math.Max(0, viewportHeightDip - pageTopInView) / dipPerTile), 0, rows - 1);
+            bool visible = pageIndex >= first && pageIndex <= last;
+            // 低清整页对可见页和相邻页都要备好：滚到下一页的瞬间就有内容，
+            // 而不是先看见一个白页、等几百毫秒才慢慢长出字来。
+            EnsurePlaceholder(pageIndex);
 
-            bool adjacent = pageIndex < first || pageIndex > last;
-            if (!adjacent)
+            double viewportBottom = offset + viewportHeightDip;
+            if (visible)
             {
-                // 低清整页先到位：首次打开、缩放、旋转后先看到模糊内容，而不是白页。
-                EnsurePlaceholder(pageIndex);
+                RequestRows(pageIndex, rotation, rows, startColumn, endColumn, rect, offset, viewportBottom, dipPerTile, RenderPriority.VisibleTile, bucket, generation);
+
+                // 视口上下各多半屏：继续滚时瓦片已经在了，翻页才接得上。
+                double aheadTop = offset - viewportHeightDip * 0.5;
+                double aheadBottom = viewportBottom + viewportHeightDip * 0.5;
+                RequestRows(pageIndex, rotation, rows, startColumn, endColumn, rect, aheadTop, aheadBottom, dipPerTile, RenderPriority.VisiblePageRemainder, bucket, generation);
+                continue;
             }
 
-            int priority = adjacent ? RenderPriority.AdjacentPage : RenderPriority.VisibleTile;
+            // 相邻页只预取靠视口那一屏，避免把整个下一页都排进单线程队列。
+            double bandTop = pageIndex < first ? rect.Bottom - viewportHeightDip : rect.Top;
+            double bandBottom = pageIndex < first ? rect.Bottom : rect.Top + viewportHeightDip;
+            RequestRows(pageIndex, rotation, rows, startColumn, endColumn, rect, bandTop, bandBottom, dipPerTile, RenderPriority.AdjacentPage, bucket, generation);
+        }
+    }
 
-            for (int row = startRow; row <= endRow; row++)
+    private void RequestRows(
+        int pageIndex,
+        int rotation,
+        int rows,
+        int startColumn,
+        int endColumn,
+        PageRect rect,
+        double bandTopDoc,
+        double bandBottomDoc,
+        double dipPerTile,
+        int priority,
+        int bucket,
+        int generation)
+    {
+        double fromPageTop = Math.Max(0, bandTopDoc - rect.Top);
+        double toPageBottom = Math.Min(rect.Height, bandBottomDoc - rect.Top);
+        if (toPageBottom <= 0 || fromPageTop >= rect.Height)
+        {
+            return;
+        }
+
+        int startRow = Math.Clamp((int)Math.Floor(fromPageTop / dipPerTile), 0, rows - 1);
+        int endRow = Math.Clamp((int)Math.Floor(toPageBottom / dipPerTile), 0, rows - 1);
+
+        for (int row = startRow; row <= endRow; row++)
+        {
+            for (int column = startColumn; column <= endColumn; column++)
             {
-                for (int column = startColumn; column <= endColumn; column++)
+                var key = new TileKey(pageIndex, bucket, rotation, column, row);
+                if (Cache.Contains(key))
                 {
-                    var key = new TileKey(pageIndex, bucket, rotation, column, row);
-                    if (Cache.Contains(key))
+                    continue;
+                }
+
+                lock (_pendingGate)
+                {
+                    // 不可渲染的 key 不再重排，否则滚轮/滚动每次唤醒都会重试同一张死瓦片。
+                    if (_rejected.Contains(key) || !_pending.Add(key))
                     {
                         continue;
                     }
-
-                    lock (_pendingGate)
-                    {
-                        // 不可渲染的 key 不再重排，否则滚轮/滚动每次唤醒都会重试同一张死瓦片。
-                        if (_rejected.Contains(key) || !_pending.Add(key))
-                        {
-                            continue;
-                        }
-                    }
-
-                    Scheduler.Enqueue(new TileRequest(key, UserRotation, priority, generation));
                 }
+
+                Scheduler.Enqueue(new TileRequest(key, UserRotation, priority, generation));
             }
         }
     }

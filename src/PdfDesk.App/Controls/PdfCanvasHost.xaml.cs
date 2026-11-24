@@ -61,6 +61,8 @@ public sealed partial class PdfCanvasHost : UserControl
     private int _pendingPage = -1;
     private double _lastDpi;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _restoreTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _saveTimer;
+    private double _pendingSaveOffset = -1;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _wheelTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _autoScrollTimer;
     private double _autoScrollDelta;
@@ -141,6 +143,7 @@ public sealed partial class PdfCanvasHost : UserControl
         StopWheelAnimation();
         StopEdgeAutoScroll();
         _restoreTimer?.Stop();
+        FlushPositionSave();
         ClearSelection();
         DisposeGpuResources();
         _linkCache.Clear();
@@ -403,12 +406,42 @@ public sealed partial class PdfCanvasHost : UserControl
         if (page != _lastSavedPage)
         {
             _lastSavedPage = page;
-            _viewModel.SavePosition(Scroller.VerticalOffset);
+            SchedulePositionSave(Scroller.VerticalOffset);
         }
 
         RequestTiles();
         Canvas.Invalidate();
         ViewStateChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// 续读位置延后落地：翻页时每换一页都同步写一次 state.json 会卡住滚动，
+    /// 所以攒到滚动停下来再写一次。
+    /// </summary>
+    private void SchedulePositionSave(double offset)
+    {
+        _pendingSaveOffset = offset;
+        if (_saveTimer is null)
+        {
+            _saveTimer = DispatcherQueue.CreateTimer();
+            _saveTimer.Interval = TimeSpan.FromMilliseconds(700);
+            _saveTimer.IsRepeating = false;
+            _saveTimer.Tick += (_, _) => FlushPositionSave();
+        }
+
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
+    private void FlushPositionSave()
+    {
+        _saveTimer?.Stop();
+        if (_viewModel is not null && _pendingSaveOffset >= 0)
+        {
+            _viewModel.SavePosition(_pendingSaveOffset);
+        }
+
+        _pendingSaveOffset = -1;
     }
 
     private void RequestTiles()
@@ -632,6 +665,17 @@ public sealed partial class PdfCanvasHost : UserControl
 
             // 边框最后画，否则会被瓦片压住半个像素。
             session.DrawRectangle(pageBounds, borderColor, 1f);
+        }
+
+        // 相邻页的低清图也留着：滚进下一页时立刻有内容，不必等一次上传。
+        if (first > 0)
+        {
+            visiblePages.Add(first - 1);
+        }
+
+        if (last + 1 < viewModel.PageCount)
+        {
+            visiblePages.Add(last + 1);
         }
 
         PruneBitmaps(visibleKeys, visiblePages);

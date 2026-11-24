@@ -39,7 +39,10 @@ dotnet test tests/PdfDesk.Integration.Tests/PdfDesk.Integration.Tests.csproj
 ## 布局/续读
 
 - 画布绘制必须扣除 `HorizontalOffset` 并加水平居中偏移；瓦片调度同样要传水平偏移。
+- 可见页范围用「last = 最后一个 top < 视口底边的页」，**不要**用 `FirstPageIntersecting(bottom) - 1`：后者在视口横跨两页时会漏掉下一页，造成翻页时整屏灰屏空档。绘制和瓦片调度必须共用这个范围；相邻页要提前备好低清整页和靠视口那一屏的瓦片。
+- `PageLayoutEngine` 必须持有页信息的活引用，不能 `ToArray()` 快照：页尺寸是分块加载的，快照会让补齐后的尺寸永远进不来。
 - 续读滚动必须等 `ScrollableHeight` 足够后再 `ChangeView`，并用定时器重试；否则会被旧 extent 夹回 0。
+- 续读位置不要每次翻页都同步写盘；延后到滚动停稳后写一次，关闭标签/窗口时立即 flush。
 - `TabView` 必须显式 `VerticalAlignment=Stretch`，`TabViewItem` 内容同样要 Stretch。
 
 ## 代码风格

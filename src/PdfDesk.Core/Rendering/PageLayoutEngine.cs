@@ -12,7 +12,7 @@ public sealed class PageLayoutEngine
 {
     public const double DipPerPointAtZoom1 = 96.0 / 72.0;
 
-    private readonly PdfPageInfo[] _pages;
+    private readonly IReadOnlyList<PdfPageInfo> _pages;
     private double[] _tops = [];
     private double[] _lefts = [];
     private double[] _widths = [];
@@ -20,7 +20,9 @@ public sealed class PageLayoutEngine
 
     public PageLayoutEngine(IReadOnlyList<PdfPageInfo> pages)
     {
-        _pages = pages.ToArray();
+        // 保留活引用而不是拷贝：页信息是分块读出来的，拷贝会让补齐后的尺寸永远进不来，
+        // 后半部分文档就会按第 1 页的尺寸排版（页间跳动、跳转位置偏）。
+        _pages = pages;
         Recalculate();
     }
 
@@ -38,7 +40,7 @@ public sealed class PageLayoutEngine
 
     public double ContentWidth => MaxPageWidth + PaddingDip * 2;
 
-    public int PageCount => _pages.Length;
+    public int PageCount => _pages.Count;
 
     public void Configure(double zoom, int userRotation)
     {
@@ -54,7 +56,7 @@ public sealed class PageLayoutEngine
 
     public PageRect GetPageRect(int index)
     {
-        if ((uint)index >= (uint)_pages.Length)
+        if ((uint)index >= (uint)_pages.Count)
         {
             return default;
         }
@@ -64,37 +66,40 @@ public sealed class PageLayoutEngine
 
     public (int First, int Last) GetVisibleRange(double top, double height)
     {
-        if (_pages.Length == 0 || height <= 0)
+        if (_pages.Count == 0 || height <= 0)
         {
             return (-1, -1);
         }
 
         double bottom = top + height;
         int first = FirstPageIntersecting(top);
-        int last = FirstPageIntersecting(bottom) - 1;
-        if (first >= _pages.Length)
+        if (first >= _pages.Count)
         {
-            return (_pages.Length - 1, _pages.Length - 1);
+            return (_pages.Count - 1, _pages.Count - 1);
         }
 
+        // 视图底边落在哪一页：最后一个 top 早于底边的页。
+        // 这里不能拿 FirstPageIntersecting(bottom) - 1 —— 那是「包含底边的那一页 - 1」，
+        // 会在视口横跨两页时把下一页整个丢掉（表现为下一页迟迟不出现、中间一片空）。
+        int last = LastPageStartingBefore(bottom);
         if (last < first)
         {
             last = first;
         }
 
-        last = Math.Min(last, _pages.Length - 1);
+        last = Math.Min(last, _pages.Count - 1);
         return (first, last);
     }
 
     public int GetPageAtOffset(double offset)
     {
-        if (_pages.Length == 0)
+        if (_pages.Count == 0)
         {
             return 0;
         }
 
         int low = 0;
-        int high = _pages.Length - 1;
+        int high = _pages.Count - 1;
         int result = 0;
         while (low <= high)
         {
@@ -118,7 +123,7 @@ public sealed class PageLayoutEngine
     private int FirstPageIntersecting(double y)
     {
         int low = 0;
-        int high = _pages.Length;
+        int high = _pages.Count;
         while (low < high)
         {
             int mid = (low + high) / 2;
@@ -135,9 +140,30 @@ public sealed class PageLayoutEngine
         return low;
     }
 
+    /// <summary>Index of the last page whose top edge is above <paramref name="y"/>; -1 when none.</summary>
+    private int LastPageStartingBefore(double y)
+    {
+        int low = 0;
+        int high = _pages.Count;
+        while (low < high)
+        {
+            int mid = (low + high) / 2;
+            if (_tops[mid] < y)
+            {
+                low = mid + 1;
+            }
+            else
+            {
+                high = mid;
+            }
+        }
+
+        return low - 1;
+    }
+
     private void Recalculate()
     {
-        int count = _pages.Length;
+        int count = _pages.Count;
         _tops = new double[count];
         _lefts = new double[count];
         _widths = new double[count];

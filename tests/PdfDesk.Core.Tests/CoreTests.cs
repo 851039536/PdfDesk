@@ -114,6 +114,73 @@ public class PageLayoutTests
     }
 
     [Fact]
+    public void VisibleRangeKeepsNextPageWhenViewportStraddlesPages()
+    {
+        var layout = new PageLayoutEngine(Pages) { PaddingDip = 0, GapDip = 0 };
+        layout.Configure(1.0, 0);
+
+        PageRect first = layout.GetPageRect(0);
+        PageRect second = layout.GetPageRect(1);
+
+        // 视口尾段在第一页、头部已进入第二页：两页都必须算可见，
+        // 否则滚到页尾时下一页整个不画，中间只剩背景色。
+        (int firstIndex, int lastIndex) = layout.GetVisibleRange(first.Bottom - 200, 400);
+        Assert.Equal(0, firstIndex);
+        Assert.Equal(1, lastIndex);
+    }
+
+    [Fact]
+    public void VisibleRangeDoesNotIncludePageWhoseTopIsExactlyAtViewportBottom()
+    {
+        var layout = new PageLayoutEngine(Pages) { PaddingDip = 0, GapDip = 40 };
+        layout.Configure(1.0, 0);
+
+        PageRect first = layout.GetPageRect(0);
+        PageRect second = layout.GetPageRect(1);
+        Assert.Equal(first.Bottom + 40, second.Top, 3);
+
+        // 视口底边正好落在第二页顶边：第二页还不可见，不该被排进绘制/渲染队列。
+        (int firstIndex, int lastIndex) = layout.GetVisibleRange(second.Top - 300, 300);
+        Assert.Equal(0, firstIndex);
+        Assert.Equal(0, lastIndex);
+
+        // 再往下 1 DIP，第二页进入视口。
+        (firstIndex, lastIndex) = layout.GetVisibleRange(second.Top - 300, 301);
+        Assert.Equal(0, firstIndex);
+        Assert.Equal(1, lastIndex);
+    }
+
+    [Fact]
+    public void VisibleRangeAtDocumentEndStaysOnLastPage()
+    {
+        var layout = new PageLayoutEngine(Pages) { PaddingDip = 0, GapDip = 0 };
+        layout.Configure(1.0, 0);
+
+        (int first, int last) = layout.GetVisibleRange(layout.TotalHeight, 600);
+        Assert.Equal((1, 1), (first, last));
+    }
+
+    [Fact]
+    public void RefreshPicksUpPageSizesLoadedLater()
+    {
+        var pages = new List<PdfPageInfo>
+        {
+            new(0, 612, 792, 0, "1"),
+            new(1, 612, 792, 0, "2"),
+        };
+        var layout = new PageLayoutEngine(pages) { PaddingDip = 0, GapDip = 0 };
+        layout.Configure(1.0, 0);
+
+        // 分块加载：第 2 页真实尺寸是横向，占位时按第 1 页的尺寸排。
+        pages[1] = new PdfPageInfo(1, 792, 612, 0, "2");
+        layout.Refresh();
+
+        PageRect second = layout.GetPageRect(1);
+        Assert.Equal(792 * 96.0 / 72.0, second.Width, 3);
+        Assert.Equal(612 * 96.0 / 72.0, second.Height, 3);
+    }
+
+    [Fact]
     public void UserRotationSwapsDimensions()
     {
         var layout = new PageLayoutEngine(Pages) { PaddingDip = 0, GapDip = 0 };

@@ -23,6 +23,7 @@
 | Ctrl+C 键盘复制 | 合成 Ctrl+C 被安全软件/系统拦截；Ctrl+Insert 与复制按钮已验证同一路径；已注册 Accelerator + KeyDown 兜底 | 已验证（Ctrl+Insert）/ 真机（Ctrl+C 键） |
 | 快捷键提示不再卡在页面上 | 根因：加速键挂在铺满窗口的根 Grid 上，WinUI 会把「Ctrl+O」提示画在鼠标处、文件框关闭后不消失。`KeyboardAcceleratorPlacementMode="Hidden"` 后，同一脚本轮询 30 次（4.5 s）无弹出窗口（修复前持续 ≥2 s）；Ctrl+O / Ctrl+F / Ctrl+1 行为不变 | 已验证 |
 | 滚轮平滑滚动 | 诊断日志：单格 4→132.5，约 220 ms 收敛，无内置分步滚动叠加与回弹；Spacer 层拦截 | 已验证（合成输入） |
+| 翻页连续、无灰屏空档 | 根因：可见页范围把视口底边所在的页又减了 1（`FirstPageIntersecting(bottom)-1`），视口横跨两页时下一页整个不画。修复为「最后一个 top 早于视口底边的页」；同时给 ±1 页预取低清整页与靠视口那一屏瓦片、保留相邻页低清 GPU 图、续读位置改为停稳 700 ms 后落盘。2000 页文档连续滚轮录帧：修复前页尾到下一页之间整屏灰（`docs/archive/2026-11-24-page-turn/before-gray-gap.png`），修复后两页连续、下一页文字已渲染（`after-two-pages.png`）。4 个新单测覆盖跨页/边界/分块加载尺寸更新 | 已验证（合成输入）/ 真机（连续快速滚动手感） |
 | 文字清晰度 | 瓦片桶精度 1/1024；偏移 0 与 46.5 截图对齐后逐像素 diff=0（`ui-sharp-100.png`、`ui-sharp-fractional.png`） | 已验证 |
 | PDF“打开方式”注册 | HKCU 下 ProgID / Applications / OpenWithProgids / RegisteredApplications 写入正确，卸载可完整回滚 | 已验证（注册表）/ 真机（菜单中点选） |
 
@@ -54,4 +55,4 @@ powershell -File tools/publish.ps1
 powershell -File tools/smoke.ps1 -ExePath dist/PdfDesk-win-x64/Release/PdfDesk.exe
 ```
 
-测试：19 单测 + 12 集成测试全绿。发布包：`dist/PdfDesk-win-x64-Release.zip`（约 101 MB）。
+测试：33 单测 + 17 集成测试全绿。发布包：`dist/PdfDesk-win-x64-Release.zip`（约 101 MB）。
