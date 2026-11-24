@@ -1,0 +1,5 @@
+  正在确定要还原的项目…
+  已还原 E:\programDevelopment\desktop\PdfDesk\docs\archive\2026-11-24-native-aot-probe\minimal-repro\MinimalRepro\MinimalRepro.csproj (用时 426 毫秒)。
+C:\Program Files\dotnet\sdk\11.0.100-rc.3.26522.148\Sdks\Microsoft.NET.Sdk\targets\Microsoft.NET.RuntimeIdentifierInference.targets(385,5): message NETSDK1057: 你正在使用 .NET 的预览版。请参阅 https://aka.ms/dotnet-support-policy [E:\programDevelopment\desktop\PdfDesk\docs\archive\2026-11-24-native-aot-probe\minimal-repro\MinimalRepro\MinimalRepro.csproj]
+  MinimalRepro -> E:\programDevelopment\desktop\PdfDesk\docs\archive\2026-11-24-native-aot-probe\minimal-repro\MinimalRepro\bin\Release\net10.0-windows10.0.19041.0\win-x64\MinimalRepro.dll
+  MinimalRepro -> E:\programDevelopment\desktop\PdfDesk\docs\archive\2026-11-24-native-aot-probe\logs\publish-nokot\

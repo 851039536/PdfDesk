@@ -1,0 +1,3 @@
+  正在确定要还原的项目…
+  已还原 E:\programDevelopment\desktop\PdfDesk\docs\archive\2026-11-24-native-aot-probe\minimal-repro\MinimalRepro\MinimalRepro.csproj (用时 465 毫秒)。
+D:\Nuget\.nuget\packages\microsoft.windowsappsdk.winui\2.0.12\buildTransitive\Microsoft.UI.Xaml.Markup.Compiler.interop.targets(594,9): error MSB3073: 命令“"D:\Nuget\.nuget\packages\microsoft.windowsappsdk.winui\2.0.12\buildTransitive\..\tools\net6.0\..\net472\XamlCompiler.exe" "obj\Release\net10.0-windows10.0.19041.0\win-x64\\input.json" "obj\Release\net10.0-windows10.0.19041.0\win-x64\\output.json"”已退出，代码为 1。 [E:\programDevelopment\desktop\PdfDesk\docs\archive\2026-11-24-native-aot-probe\minimal-repro\MinimalRepro\MinimalRepro.csproj]
