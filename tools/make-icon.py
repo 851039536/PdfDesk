@@ -36,7 +36,7 @@ BACK_SHEET = (196, 204, 218)
 RED_TOP = (240, 84, 92)
 RED_BOTTOM = (200, 34, 48)
 
-DEFAULT_VARIANT = "fold"
+DEFAULT_VARIANT = "fold-bare"
 
 
 def _lerp(a, b, t):
@@ -165,22 +165,33 @@ def _page_paper(canvas: Image.Image, s: int, compact: bool, size: int, plate: bo
 
 def _page_fold(canvas: Image.Image, s: int, compact: bool, size: int, plate: bool = True) -> None:
     """A big red fold instead of a bookmark: the corner itself is the accent."""
-    left, top, right, bottom = s * 0.255, s * 0.135, s * 0.745, s * 0.865
-    fold = s * (0.30 if compact else 0.27)
-    radius = s * (0.035 if compact else 0.03)
-    if compact and plate:
-        left, top, right, bottom = s * 0.20, s * 0.09, s * 0.80, s * 0.91
-    elif compact:
-        # 没有底板兜着，纸要撑到边，否则 16 px 上只剩一小块白
-        left, top, right, bottom = s * 0.155, s * 0.055, s * 0.845, s * 0.945
-        fold = s * 0.215
+    if plate:
+        if compact:
+            left, top, right, bottom = s * 0.20, s * 0.09, s * 0.80, s * 0.91
+            fold = s * 0.30
+            radius = s * 0.035
+        else:
+            left, top, right, bottom = s * 0.255, s * 0.135, s * 0.745, s * 0.865
+            fold = s * 0.27
+            radius = s * 0.03
+    else:
+        # 背景全透明，纸张自己就得撑满图标：留 10% 只为了不被裁边
+        if compact:
+            left, top, right, bottom = s * 0.115, s * 0.075, s * 0.885, s * 0.925
+        else:
+            left, top, right, bottom = s * 0.125, s * 0.09, s * 0.875, s * 0.91
+        fold = (right - left) * (0.36 if compact else 0.40)
+        radius = (right - left) * 0.055
 
     mask = _sheet_mask(s, (left, top, right, bottom), fold, radius)
     if plate:
         _drop_shadow(canvas, mask, (0, s * 0.028), s * 0.035, 110)
-    else:
-        # 完全透明背景：只留一层很淡的投影，让白纸在浅色任务栏上不至于糊成一片
-        _drop_shadow(canvas, mask, (0, s * 0.025), s * 0.042, 90)
+    elif size >= 32:
+        # 只留一层很淡的投影，让白纸在浅色任务栏上不至于糊成一片
+        _drop_shadow(canvas, mask, (0, s * 0.025), s * 0.04, 90)
+    elif size >= 24:
+        _drop_shadow(canvas, mask, (0, s * 0.022), s * 0.028, 55)
+    # 20 px 以下不要投影：缩放后它会变成一圈灰边，看起来像描边
     canvas.paste(_gradient(s, PAPER_TOP, PAPER_BOTTOM).convert("RGBA"), (0, 0), mask)
 
     fold_mask = Image.new("L", (s, s), 0)
@@ -196,9 +207,24 @@ def _page_fold(canvas: Image.Image, s: int, compact: bool, size: int, plate: boo
     )
     canvas.alpha_composite(Image.composite(crease, Image.new("RGBA", (s, s), (0, 0, 0, 0)), mask))
 
+    if size < 24:
+        return
+
     draw = ImageDraw.Draw(canvas)
-    if size >= 24:
+    if plate:
         _rules(draw, s, 0.325, 0.405, (0.275, 0.275, 0.155), 0.028, 0.105, 0.615)
+        return
+
+    # 透明版的正文线按纸张尺寸算，纸变大了线也要跟着长
+    page_w, page_h = right - left, bottom - top
+    rule_h = page_h * 0.036
+    for index, factor in enumerate((0.55, 0.55, 0.32)):
+        y = top + page_h * 0.43 + index * page_h * 0.135
+        draw.rounded_rectangle(
+            (left + page_w * 0.18, y, left + page_w * (0.18 + factor), y + rule_h),
+            radius=rule_h / 2,
+            fill=RULE,
+        )
 
 
 def _page_stack(canvas: Image.Image, s: int, compact: bool, size: int, plate: bool = True) -> None:

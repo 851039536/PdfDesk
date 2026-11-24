@@ -92,7 +92,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\register-file-associat
 - `tools/publish.ps1`：自包含发布 + 精简 + 包内说明 + zip。
 - `tools/package.ps1`：一键打包（构建/测试/发布/版本化 zip + sha256/冒烟），配套根目录 `package.cmd`。
 - `tools/make-icon.py`：重新生成 `src/PdfDesk.App/Assets/AppIcon.ico`（16–256 px 逐尺寸绘制后打包，需 Pillow）；
-  `--compare <目录>` 输出 paper/fold/stack 三方案对比图，默认采用 `fold`。
+  `--compare <目录>` 输出各方案对比图。默认 `fold-bare`（**透明背景**：白纸 + 红色折角，无底板无描边，
+  浅色背景靠一层很淡的投影撑轮廓，20 px 以下不投影）。同脚本还留着 `fold`（深色圆角底板）与 `paper`/`stack` 备选。
 
 样例生成：
 
