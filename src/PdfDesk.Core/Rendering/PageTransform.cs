@@ -1,5 +1,3 @@
-using PdfDesk.Interop;
-
 namespace PdfDesk.Rendering;
 
 /// <summary>
@@ -13,30 +11,6 @@ public static class PageTransform
         return (rotation & 1) == 0
             ? (widthPoints, heightPoints)
             : (heightPoints, widthPoints);
-    }
-
-    internal static FS_MATRIX PageToDevice(
-        float widthPoints,
-        float heightPoints,
-        int rotation,
-        float scale,
-        float offsetX = 0,
-        float offsetY = 0)
-    {
-        float w = widthPoints * scale;
-        float h = heightPoints * scale;
-
-        return (rotation & 3) switch
-        {
-            // X = x*s, Y = (H - y)*s
-            0 => new FS_MATRIX(scale, 0, 0, -scale, -offsetX, heightPoints * scale - offsetY),
-            // X = y*s, Y = x*s
-            1 => new FS_MATRIX(0, scale, scale, 0, -offsetX, -offsetY),
-            // X = (W - x)*s, Y = y*s
-            2 => new FS_MATRIX(-scale, 0, 0, scale, widthPoints * scale - offsetX, -offsetY),
-            // X = (H - y)*s, Y = (W - x)*s
-            _ => new FS_MATRIX(0, -scale, -scale, 0, heightPoints * scale - offsetX, widthPoints * scale - offsetY),
-        };
     }
 
     /// <summary>Maps a page point to y-down view coordinates of the rotated page.</summary>

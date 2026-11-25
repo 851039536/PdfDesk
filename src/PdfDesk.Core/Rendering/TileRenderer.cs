@@ -7,6 +7,13 @@ namespace PdfDesk.Rendering;
 public sealed class TileRenderer : IDisposable
 {
     public const int TileSize = 512;
+
+    /// <summary>
+    /// 单边最多光栅化多少设备像素。超过则拒绝渲染，调用方会把请求记为不可渲染，
+    /// 避免为超大页面分配上百 MB 的位图。文档打开时按这个上限压低缩放档位。
+    /// </summary>
+    public const int MaxRenderPixelsPerSide = 16000;
+
     private const int MaxCachedPages = 8;
 
     private readonly Dictionary<int, IntPtr> _pages = new();
@@ -50,7 +57,7 @@ public sealed class TileRenderer : IDisposable
 
         int fullWidth = (int)Math.Ceiling(rotatedWidth * scale);
         int fullHeight = (int)Math.Ceiling(rotatedHeight * scale);
-        if (fullWidth > 16384 || fullHeight > 16384)
+        if (fullWidth > MaxRenderPixelsPerSide || fullHeight > MaxRenderPixelsPerSide)
         {
             return null;
         }

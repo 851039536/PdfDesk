@@ -1,12 +1,13 @@
-param(
+﻿param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug'
 )
 
 $ErrorActionPreference = 'Stop'
-$base = 'E:\programDevelopment\desktop\PdfDesk'
-$shotDir = Join-Path $env:TEMP 'PdfDesk-verify'
-New-Item -ItemType Directory -Path $shotDir -Force | Out-Null
+
+# Shared Win32/UIA/screenshot helpers.
+. (Join-Path $PSScriptRoot 'verify-common.ps1')
+$base = Split-Path -Parent $PSScriptRoot
 $exe = "$base\src\PdfDesk.App\bin\$Configuration\net10.0-windows10.0.19041.0\win-x64\PdfDesk.exe"
 $sample = "$base\samples\sample.pdf"
 $copy = "$base\samples\sample-copy.pdf"
@@ -20,72 +21,7 @@ Start-Sleep -Milliseconds 500
 $state = Join-Path $env:LOCALAPPDATA 'PdfDesk\state.json'
 if (Test-Path $state) { Remove-Item $state -Force }
 
-Add-Type -AssemblyName System.Drawing
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
 
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class PdfDeskUi {
-    [DllImport("user32.dll")]
-    public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
-    [DllImport("user32.dll")]
-    public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
-    [DllImport("user32.dll")]
-    public static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")]
-    public static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
-    [DllImport("user32.dll", SetLastError = true)]
-    public static extern uint SendInput(uint n, INPUT[] inputs, int size);
-    [DllImport("user32.dll")]
-    public static extern int GetSystemMetrics(int index);
-    [DllImport("user32.dll")]
-    public static extern bool SetCursorPos(int x, int y);
-    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-    [StructLayout(LayoutKind.Sequential)]
-    public struct MOUSEINPUT {
-        public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    public struct INPUT { public uint type; public MOUSEINPUT mi; }
-    public static void SendWheel(int x, int y, int delta) {
-        int screenW = Math.Max(1, GetSystemMetrics(0) - 1);
-        int screenH = Math.Max(1, GetSystemMetrics(1) - 1);
-        var input = new INPUT { type = 0 };
-        input.mi.dx = (int)((long)x * 65535 / screenW);
-        input.mi.dy = (int)((long)y * 65535 / screenH);
-        input.mi.mouseData = (uint)delta;
-        input.mi.dwFlags = 0x0800;
-        SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT)));
-    }
-}
-"@
-
-function Save-WindowShot([IntPtr]$handle, [string]$name) {
-    $rect = New-Object PdfDeskUi+RECT
-    [PdfDeskUi]::GetWindowRect($handle, [ref]$rect) | Out-Null
-    $width = $rect.Right - $rect.Left
-    $height = $rect.Bottom - $rect.Top
-    if ($width -le 0 -or $height -le 0) { return }
-    $bitmap = New-Object System.Drawing.Bitmap($width, $height)
-    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-    $hdc = $graphics.GetHdc()
-    [PdfDeskUi]::PrintWindow($handle, $hdc, 2) | Out-Null
-    $graphics.ReleaseHdc($hdc)
-    $graphics.Dispose()
-    $path = Join-Path $shotDir $name
-    $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
-    $bitmap.Dispose()
-    Write-Output "saved $path"
-}
-
-function Find-ById([System.Windows.Automation.AutomationElement]$root, [string]$id) {
-    $condition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
-    return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-}
 
 function Invoke-Element([System.Windows.Automation.AutomationElement]$element) {
     $pattern = $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
@@ -123,11 +59,11 @@ for ($i = 0; $i -lt 20 -and $p.MainWindowHandle -eq 0; $i++) {
 }
 $handle = [IntPtr]$p.MainWindowHandle
 if ($handle -eq [IntPtr]::Zero) { throw 'main window not ready' }
-[PdfDeskUi]::SetForegroundWindow($handle) | Out-Null
+[PdfDeskWin32]::SetForegroundWindow($handle) | Out-Null
 $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
 if ($null -eq $root) { throw 'UIA root not found' }
 
-Save-WindowShot $handle 'ui-baseline.png'
+Save-Shot $handle 'ui-baseline.png'
 
 $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
     [System.Windows.Automation.Condition]::TrueCondition)
@@ -151,7 +87,7 @@ if ($null -ne $searchBox) {
     $value.SetValue('search')
     Activate-Element (Find-ById $root 'SearchButton')
     Start-Sleep -Seconds 2
-    Save-WindowShot $handle 'ui-search.png'
+    Save-Shot $handle 'ui-search.png'
     $next = Find-ById $root 'SearchNextButton'
     Write-Output "searchNext found=$($null -ne $next)"
     if ($null -ne $next) {
@@ -159,20 +95,20 @@ if ($null -ne $searchBox) {
         Start-Sleep -Milliseconds 800
         $searchStatus = Find-ById $root 'SearchStatus'
         Write-Output "search status after next=$($searchStatus.Current.Name)"
-        Save-WindowShot $handle 'ui-search-next.png'
+        Save-Shot $handle 'ui-search-next.png'
         Write-Output 'search next clicked'
     }
 
     # F3 keyboard accelerator via low-level keybd_event.
-    [PdfDeskUi]::SetForegroundWindow($handle) | Out-Null
+    [PdfDeskWin32]::SetForegroundWindow($handle) | Out-Null
     Start-Sleep -Milliseconds 400
-    [PdfDeskUi]::keybd_event(0x72, 0, 0, [UIntPtr]::Zero)
+    [PdfDeskWin32]::keybd_event(0x72, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 120
-    [PdfDeskUi]::keybd_event(0x72, 0, 2, [UIntPtr]::Zero)
+    [PdfDeskWin32]::keybd_event(0x72, 0, 2, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 800
     $searchStatus = Find-ById $root 'SearchStatus'
     Write-Output "search status after F3=$($searchStatus.Current.Name)"
-    Save-WindowShot $handle 'ui-search-f3.png'
+    Save-Shot $handle 'ui-search-f3.png'
 
     Write-Output 'search executed via UIA'
 
@@ -195,7 +131,7 @@ if ($null -ne $zoom) {
         Start-Sleep -Seconds 1
         $status = Find-ById $root 'StatusText'
         Write-Output "status after zoom 50%= $($status.Current.Name)"
-        Save-WindowShot $handle 'ui-zoom-50.png'
+        Save-Shot $handle 'ui-zoom-50.png'
     } else {
         Write-Output 'zoom item 50% not found'
     }
@@ -227,7 +163,7 @@ if ($null -ne $pageBox) {
     Start-Sleep -Seconds 1
     $status = Find-ById $root 'StatusText'
 Write-Output "status after page jump=$($status.Current.Name)"
-    Save-WindowShot $handle 'ui-page2.png'
+    Save-Shot $handle 'ui-page2.png'
     $pageBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('1')
     $pageBox.SetFocus()
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
@@ -260,43 +196,43 @@ if (Select-ZoomByIndex $root 0) {
     Start-Sleep -Seconds 1
     $status = Find-ById $root 'StatusText'
     Write-Output "status after fit width=$($status.Current.Name)"
-    Save-WindowShot $handle 'ui-fit-width.png'
+    Save-Shot $handle 'ui-fit-width.png'
 }
 
 if (Select-ZoomByIndex $root 1) {
     Start-Sleep -Seconds 1
     $status = Find-ById $root 'StatusText'
     Write-Output "status after fit page=$($status.Current.Name)"
-    Save-WindowShot $handle 'ui-fit-page.png'
+    Save-Shot $handle 'ui-fit-page.png'
 }
 
 Select-ZoomByIndex $root 5 | Out-Null
 Start-Sleep -Milliseconds 800
 
 # Ctrl+wheel zoom in.
-$rect = New-Object PdfDeskUi+RECT
-[PdfDeskUi]::GetWindowRect($handle, [ref]$rect) | Out-Null
+$rect = New-Object PdfDeskWin32+RECT
+[PdfDeskWin32]::GetWindowRect($handle, [ref]$rect) | Out-Null
 $centerX = [int](($rect.Left + $rect.Right) / 2)
 $centerY = [int](($rect.Top + $rect.Bottom) / 2)
-[PdfDeskUi]::SetForegroundWindow($handle) | Out-Null
+[PdfDeskWin32]::SetForegroundWindow($handle) | Out-Null
 Start-Sleep -Milliseconds 400
-[PdfDeskUi]::SetCursorPos($centerX, $centerY) | Out-Null
+[PdfDeskWin32]::SetCursorPos($centerX, $centerY) | Out-Null
 Start-Sleep -Milliseconds 250
-[PdfDeskUi]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 150
-[PdfDeskUi]::SendWheel($centerX, $centerY, 120)
+[PdfDeskWin32]::SendWheel($centerX, $centerY, 120)
 Start-Sleep -Milliseconds 300
-[PdfDeskUi]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
 Start-Sleep -Seconds 1
 $status = Find-ById $root 'StatusText'
 Write-Output "status after ctrl wheel=$($status.Current.Name)"
-Save-WindowShot $handle 'ui-ctrl-wheel.png'
+Save-Shot $handle 'ui-ctrl-wheel.png'
 
 # Ctrl+1 resets zoom to 100%.
-[PdfDeskUi]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x31, 0, 0, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x31, 0, 2, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x31, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x31, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 800
 
 # Recent files menu.
@@ -318,8 +254,8 @@ if ($null -ne $recent) {
         Start-Sleep -Seconds 1
         Write-Output 'recent item clicked'
     }
-    [PdfDeskUi]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
-    [PdfDeskUi]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+    [PdfDeskWin32]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
+    [PdfDeskWin32]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 400
 }
 
@@ -331,8 +267,8 @@ function Get-CacheMb {
 }
 
 Write-Output "cache setting before=$((Get-CacheMb))"
-[PdfDeskUi]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 300
 $settings = Find-ById $root 'SettingsButton'
 if ($null -ne $settings) {
@@ -352,8 +288,8 @@ if ($null -ne $settings) {
         Activate-Element $cache64
         Start-Sleep -Milliseconds 800
         Write-Output "cache setting after 64=$((Get-CacheMb))"
-        [PdfDeskUi]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
-        [PdfDeskUi]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+        [PdfDeskWin32]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
+        [PdfDeskWin32]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
         Start-Sleep -Milliseconds 300
 
         $settings = Find-ById $root 'SettingsButton'
@@ -377,8 +313,8 @@ if ($null -ne $settings) {
 }
 
 # Theme setting: dark then back to system.
-[PdfDeskUi]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 300
 $settings = Find-ById $root 'SettingsButton'
 if ($null -ne $settings) {
@@ -397,7 +333,7 @@ if ($null -ne $settings) {
     if ($null -ne $darkItem) {
         Activate-Element $darkItem
         Start-Sleep -Seconds 1
-        Save-WindowShot $handle 'ui-theme-dark.png'
+        Save-Shot $handle 'ui-theme-dark.png'
         Write-Output 'dark theme applied'
 
         $settings = Find-ById $root 'SettingsButton'
@@ -427,7 +363,7 @@ $dark = Find-ById $root 'DarkToggle'
 if ($null -ne $dark) {
     Activate-Element $dark
     Start-Sleep -Milliseconds 800
-    Save-WindowShot $handle 'ui-dark.png'
+    Save-Shot $handle 'ui-dark.png'
     Activate-Element $dark
     Start-Sleep -Milliseconds 400
     Write-Output 'dark toggled twice'
@@ -437,7 +373,7 @@ $sidebar = Find-ById $root 'SidebarToggle'
 if ($null -ne $sidebar) {
     Activate-Element $sidebar
     Start-Sleep -Seconds 2
-    Save-WindowShot $handle 'ui-sidebar.png'
+    Save-Shot $handle 'ui-sidebar.png'
 
     $outlineTab = Find-ById $root 'OutlineTab'
     if ($null -ne $outlineTab) {
@@ -458,14 +394,14 @@ if ($null -ne $sidebar) {
         Start-Sleep -Seconds 1
         $status = Find-ById $root 'StatusText'
         Write-Output "status after outline click=$($status.Current.Name)"
-        Save-WindowShot $handle 'ui-outline-click.png'
+        Save-Shot $handle 'ui-outline-click.png'
     }
 
     $thumbs = Find-ById $root 'ThumbsTab'
     if ($null -ne $thumbs) {
         Activate-Element $thumbs
         Start-Sleep -Seconds 4
-        Save-WindowShot $handle 'ui-thumbnails.png'
+        Save-Shot $handle 'ui-thumbnails.png'
         Write-Output 'thumbnails shown'
 
         $thumbList = Find-ById $root 'ThumbList'
@@ -480,7 +416,7 @@ if ($null -ne $sidebar) {
                 Start-Sleep -Seconds 2
                 $status = Find-ById $root 'StatusText'
                 Write-Output "status after thumbnail click=$($status.Current.Name)"
-                Save-WindowShot $handle 'ui-thumb-page2.png'
+                Save-Shot $handle 'ui-thumb-page2.png'
                 $pageBox = Find-ById $root 'PageBox'
                 if ($null -ne $pageBox) {
                     $pageBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('1')
@@ -494,28 +430,28 @@ if ($null -ne $sidebar) {
 }
 
 # Shortcuts: Ctrl+G focus page box, Ctrl+0 fit page, Ctrl+1 100%.
-[PdfDeskUi]::SetForegroundWindow($handle) | Out-Null
+[PdfDeskWin32]::SetForegroundWindow($handle) | Out-Null
 Start-Sleep -Milliseconds 400
-[PdfDeskUi]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x47, 0, 0, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x47, 0, 2, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x47, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x47, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 600
 $pageBox = Find-ById $root 'PageBox'
 Write-Output "Ctrl+G page box focused=$($pageBox.Current.HasKeyboardFocus)"
 
-[PdfDeskUi]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x30, 0, 0, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x30, 0, 2, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x30, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x30, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 800
 $status = Find-ById $root 'StatusText'
 Write-Output "status after Ctrl+0=$($status.Current.Name)"
 
-[PdfDeskUi]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x31, 0, 0, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x31, 0, 2, [UIntPtr]::Zero)
-[PdfDeskUi]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x31, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x31, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 800
 $status = Find-ById $root 'StatusText'
 Write-Output "status after Ctrl+1=$($status.Current.Name)"
@@ -524,7 +460,7 @@ $rotate = Find-ById $root 'RotateButton'
 if ($null -ne $rotate) {
     Activate-Element $rotate
     Start-Sleep -Seconds 1
-    Save-WindowShot $handle 'ui-rotate.png'
+    Save-Shot $handle 'ui-rotate.png'
     Write-Output 'rotated'
 }
 
@@ -532,7 +468,7 @@ $p2 = Start-Process -FilePath $exe -ArgumentList $copy -PassThru
 Start-Sleep -Seconds 3
 $processes = @(Get-Process PdfDesk -ErrorAction SilentlyContinue)
 Write-Output "pdfdesk processes after second launch: $($processes.Count)"
-Save-WindowShot $handle 'ui-multitab.png'
+Save-Shot $handle 'ui-multitab.png'
 
 # Ctrl+W closes the active tab.
 $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
@@ -541,15 +477,15 @@ $tabsBefore = if ($null -ne $tabList) {
     $tabList.FindAll([System.Windows.Automation.TreeScope]::Children,
         [System.Windows.Automation.Condition]::TrueCondition).Count
 } else { -1 }
-[PdfDeskUi]::SetForegroundWindow($handle) | Out-Null
+[PdfDeskWin32]::SetForegroundWindow($handle) | Out-Null
 Start-Sleep -Milliseconds 400
-[PdfDeskUi]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 120
-[PdfDeskUi]::keybd_event(0x57, 0, 0, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x57, 0, 0, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 120
-[PdfDeskUi]::keybd_event(0x57, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x57, 0, 2, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 120
-[PdfDeskUi]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+[PdfDeskWin32]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
 Start-Sleep -Seconds 1
 $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
 $tabList = Find-ById $root 'TabListView'
@@ -558,7 +494,7 @@ $tabsAfter = if ($null -ne $tabList) {
         [System.Windows.Automation.Condition]::TrueCondition).Count
 } else { -1 }
 Write-Output "tabs before Ctrl+W=$tabsBefore, after=$tabsAfter"
-Save-WindowShot $handle 'ui-ctrl-w.png'
+Save-Shot $handle 'ui-ctrl-w.png'
 
 foreach ($proc in $processes) {
     $proc.CloseMainWindow() | Out-Null

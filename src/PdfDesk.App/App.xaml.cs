@@ -29,8 +29,11 @@ public partial class App : Application
         Log("App constructed");
     }
 
-    public static void Log(string message)
-    {
+    /// <summary>PDFDESK_DIAG=1 时把关键路径写进 startup.log；全局只在这里读环境变量。</summary>
+    public static bool Diagnostics { get; } =
+        Environment.GetEnvironmentVariable("PDFDESK_DIAG") == "1";
+
+    public static void Log(string message)    {
         try
         {
             string directory = Path.Combine(
@@ -46,8 +49,6 @@ public partial class App : Application
             // Diagnostics must never crash the app.
         }
     }
-
-    public static App Instance => (App)Current;
 
     public AppStateStore Store { get; } = AppStateStore.Load();
 
@@ -174,10 +175,5 @@ public partial class App : Application
         }
 
         return null;
-    }
-
-    private static void LogCrash(Exception exception)
-    {
-        Log("Crash: " + exception);
     }
 }

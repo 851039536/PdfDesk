@@ -3,27 +3,6 @@ using System.Runtime.InteropServices;
 namespace PdfDesk.Interop;
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct FS_MATRIX
-{
-    public float a;
-    public float b;
-    public float c;
-    public float d;
-    public float e;
-    public float f;
-
-    public FS_MATRIX(float a, float b, float c, float d, float e, float f)
-    {
-        this.a = a;
-        this.b = b;
-        this.c = c;
-        this.d = d;
-        this.e = e;
-        this.f = f;
-    }
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct FS_RECTF
 {
     public float left;
@@ -68,15 +47,6 @@ internal static unsafe partial class PdfiumNative
 {
     private const string Dll = "pdfium.dll";
 
-    internal const int FPDF_ERR_SUCCESS = 0;
-    internal const int FPDF_ERR_UNKNOWN = 1;
-    internal const int FPDF_ERR_FILE = 2;
-    internal const int FPDF_ERR_FORMAT = 3;
-    internal const int FPDF_ERR_PASSWORD = 4;
-    internal const int FPDF_ERR_SECURITY = 5;
-    internal const int FPDF_ERR_PAGE = 6;
-
-    internal const int FPDFBitmap_BGRx = 3;
     internal const int FPDFBitmap_BGRA = 4;
 
     internal const int RenderAnnot = 0x01;
@@ -112,23 +82,11 @@ internal static unsafe partial class PdfiumNative
     [LibraryImport(Dll, EntryPoint = "FPDF_GetMetaText", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial uint GetMetaText(IntPtr document, string tag, IntPtr buffer, uint buflen);
 
-    [LibraryImport(Dll, EntryPoint = "FPDF_GetDocPermissions")]
-    internal static partial uint GetDocPermissions(IntPtr document);
-
-    [LibraryImport(Dll, EntryPoint = "FPDF_GetSecurityHandlerRevision")]
-    internal static partial int GetSecurityHandlerRevision(IntPtr document);
-
     [LibraryImport(Dll, EntryPoint = "FPDF_LoadPage")]
     internal static partial IntPtr LoadPage(IntPtr document, int pageIndex);
 
     [LibraryImport(Dll, EntryPoint = "FPDF_ClosePage")]
     internal static partial void ClosePage(IntPtr page);
-
-    [LibraryImport(Dll, EntryPoint = "FPDF_GetPageWidthF")]
-    internal static partial float GetPageWidthF(IntPtr page);
-
-    [LibraryImport(Dll, EntryPoint = "FPDF_GetPageHeightF")]
-    internal static partial float GetPageHeightF(IntPtr page);
 
     [LibraryImport(Dll, EntryPoint = "FPDFPage_GetRotation")]
     internal static partial int PageGetRotation(IntPtr page);
@@ -141,9 +99,6 @@ internal static unsafe partial class PdfiumNative
 
     [LibraryImport(Dll, EntryPoint = "FPDFBitmap_Destroy")]
     internal static partial void BitmapDestroy(IntPtr bitmap);
-
-    [LibraryImport(Dll, EntryPoint = "FPDF_RenderPageBitmapWithMatrix")]
-    internal static partial int RenderPageBitmapWithMatrix(IntPtr bitmap, IntPtr page, ref FS_MATRIX matrix, in FS_RECTF clipping, int flags);
 
     [LibraryImport(Dll, EntryPoint = "FPDF_RenderPageBitmap")]
     internal static partial void RenderPageBitmap(IntPtr bitmap, IntPtr page, int startX, int startY, int sizeX, int sizeY, int rotate, int flags);
@@ -165,9 +120,6 @@ internal static unsafe partial class PdfiumNative
 
     [LibraryImport(Dll, EntryPoint = "FPDFText_GetText")]
     internal static partial int TextGetText(IntPtr textPage, int startIndex, int count, IntPtr buffer);
-
-    [LibraryImport(Dll, EntryPoint = "FPDFText_GetBoundedText")]
-    internal static partial int TextGetBoundedText(IntPtr textPage, double left, double top, double right, double bottom, IntPtr buffer, int buflen);
 
     [LibraryImport(Dll, EntryPoint = "FPDFText_GetCharIndexAtPos")]
     internal static partial int TextGetCharIndexAtPos(IntPtr textPage, double x, double y, double xTolerance, double yTolerance);

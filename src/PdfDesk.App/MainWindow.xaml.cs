@@ -26,7 +26,6 @@ public sealed partial class MainWindow : Window
 {
     private readonly AppStateStore _store;
     private readonly ObservableCollection<ThumbnailItem> _thumbnails = new();
-    private static readonly Brush CurrentThumbBorderBrush = new SolidColorBrush(ColorHelper.FromArgb(255, 0, 120, 212));
     private bool _suppressZoomChanged;
     private bool _fullScreen;
     private bool _pageBoxFocused;
@@ -52,7 +51,6 @@ public sealed partial class MainWindow : Window
         PageBox.GotFocus += (_, _) => _pageBoxFocused = true;
         PageBox.LostFocus += (_, _) => _pageBoxFocused = false;
         RootLayout.KeyDown += OnRootKeyDown;
-        RootLayout.PreviewKeyDown += OnRootPreviewKeyDown;
 
         // 缓存占用单独用低频率计时器刷新，避免滚动时每帧改写状态栏。
         _cacheStatusTimer = DispatcherQueue.CreateTimer();
@@ -92,9 +90,39 @@ public sealed partial class MainWindow : Window
     }
 
     private PdfTabView? ActiveView => Tabs.SelectedItem is TabViewItem { Content: PdfTabView view } ? view : null;
-    private static bool Diagnostics => Environment.GetEnvironmentVariable("PDFDESK_DIAG") == "1";
 
     private DocumentTabViewModel? ActiveDocument => ActiveView?.ViewModel;
+
+    /// <summary>打开与重载共用的标签页装配：订阅状态回调，并把当前暗色阅读设置同步下去。</summary>
+    private PdfTabView CreateTabView(DocumentTabViewModel viewModel)
+    {
+        viewModel.PageInfoProgressChanged += UpdateStatus;
+        var view = new PdfTabView(viewModel);
+        view.SetDark(_store.Settings.DarkReading);
+        viewModel.DarkReading = _store.Settings.DarkReading;
+        view.ViewStateChanged += UpdateStatus;
+        return view;
+    }
+
+    /// <summary>
+    /// 关闭标签页的顺序有硬约束：先存续读位置、关视图（释放 GPU 位图与原生文本页），
+    /// 最后才释放 PDFium 文档。关闭标签与关窗必须共用这一份。
+    /// </summary>
+    private static void TeardownTab(TabViewItem tab)
+    {
+        if (tab.Content is PdfTabView view)
+        {
+            view.SavePosition();
+            view.Close();
+            view.ViewModel.Dispose();
+        }
+    }
+
+    private AppWindow GetAppWindow()
+    {
+        IntPtr handle = WindowNative.GetWindowHandle(this);
+        return AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(handle));
+    }
 
     public async Task OpenFileAsync(string path)
     {
@@ -126,14 +154,10 @@ public sealed partial class MainWindow : Window
                     password,
                     _store,
                     _store.GetPosition(path));
-                viewModel.PageInfoProgressChanged += UpdateStatus;
                 App.Log("document view model created");
 
-                var view = new PdfTabView(viewModel);
+                PdfTabView view = CreateTabView(viewModel);
                 App.Log("pdf tab view created");
-                view.SetDark(_store.Settings.DarkReading);
-                viewModel.DarkReading = _store.Settings.DarkReading;
-                view.ViewStateChanged += UpdateStatus;
 
                 var tab = new TabViewItem
                 {
@@ -352,7 +376,7 @@ public sealed partial class MainWindow : Window
                 continue;
             }
 
-            if (Diagnostics)
+            if (App.Diagnostics)
             {
                 App.Log($"file stamp changed {Path.GetFileName(path)} {known.WriteUtc:O}/{known.Length} -> {current.WriteUtc:O}/{current.Length}");
             }
@@ -414,11 +438,7 @@ public sealed partial class MainWindow : Window
             try
             {
                 var viewModel = DocumentTabViewModel.OpenIncremental(path, password, _store, position);
-                viewModel.PageInfoProgressChanged += UpdateStatus;
-                var view = new PdfTabView(viewModel);
-                view.SetDark(_store.Settings.DarkReading);
-                viewModel.DarkReading = _store.Settings.DarkReading;
-                view.ViewStateChanged += UpdateStatus;
+                PdfTabView view = CreateTabView(viewModel);
 
                 tab.Content = view;
                 tab.Tag = viewModel;
@@ -558,7 +578,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnPageBoxKeyDown(object sender, KeyRoutedEventArgs e)
+    private void OnPageBoxKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Enter || ActiveView is not PdfTabView view)
         {
@@ -571,7 +591,6 @@ public sealed partial class MainWindow : Window
             view.ScrollToPage(page - 1);
         }
 
-        await Task.CompletedTask;
         UpdateStatus();
     }
 
@@ -800,19 +819,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static int FindZoomPreset(double zoom)
+    /// <summary>
+    /// 缩放下拉框里当前比例对应的项下标；-1 表示不是预设值（如「适应宽度」得到的 87%）。
+    /// 直接读 ComboBox 的实际项，档位只在 XAML 里定义一份。
+    /// </summary>
+    private int FindZoomPreset(double zoom)
     {
-        if (Math.Abs(zoom - 1.0) < 0.01)
+        for (int i = 0; i < ZoomBox.Items.Count; i++)
         {
-            return 5;
-        }
-
-        double[] tags = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0];
-        for (int i = 0; i < tags.Length; i++)
-        {
-            if (Math.Abs(tags[i] - zoom) < 0.01)
+            if (ZoomBox.Items[i] is ComboBoxItem { Tag: string tag }
+                && double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out double preset)
+                && Math.Abs(preset - zoom) < 0.01)
             {
-                return i + 2;
+                return i;
             }
         }
 
@@ -837,14 +856,14 @@ public sealed partial class MainWindow : Window
         AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, ToggleDark);
         AddAccelerator(VirtualKey.C, VirtualKeyModifiers.Control, () =>
         {
-            if (!_pageBoxFocused)
+            if (!IsTextInputFocused())
             {
                 ActiveView?.CopySelection();
             }
         });
         AddAccelerator(VirtualKey.Insert, VirtualKeyModifiers.Control, () =>
         {
-            if (!_pageBoxFocused)
+            if (!IsTextInputFocused())
             {
                 ActiveView?.CopySelection();
             }
@@ -860,27 +879,15 @@ public sealed partial class MainWindow : Window
         AddAccelerator(VirtualKey.F5, VirtualKeyModifiers.None, () => _ = ReloadTabAsync(Tabs.SelectedItem as TabViewItem));
     }
 
-    private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (Environment.GetEnvironmentVariable("PDFDESK_DIAG") == "1")
-        {
-            App.Log($"preview key {e.Key}");
-        }
-
-        OnRootKeyDown(sender, e);
-    }
-
+    /// <summary>
+    /// Ctrl+C 的兜底通路：加速键在某些焦点场景下不触发（如 TabView 内容刚切换），
+    /// 这里在根布局的 KeyDown 再兜一次；输入框内的 Ctrl+C 交给控件自己处理。
+    /// </summary>
     private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
     {
         bool control = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
             & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-        if (e.Key != VirtualKey.C || !control)
-        {
-            return;
-        }
-
-        if (RootLayout.XamlRoot is not null
-            && FocusManager.GetFocusedElement(RootLayout.XamlRoot) is TextBox)
+        if (e.Key != VirtualKey.C || !control || IsTextInputFocused())
         {
             return;
         }
@@ -918,8 +925,7 @@ public sealed partial class MainWindow : Window
 
     private void ToggleFullScreen()
     {
-        IntPtr handle = WindowNative.GetWindowHandle(this);
-        AppWindow appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(handle));
+        AppWindow appWindow = GetAppWindow();
         _fullScreen = !_fullScreen;
         appWindow.SetPresenter(_fullScreen ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Default);
     }
@@ -942,12 +948,7 @@ public sealed partial class MainWindow : Window
             FileChangeBar.IsOpen = false;
         }
 
-        if (tab.Content is PdfTabView view)
-        {
-            view.SavePosition();
-            view.Close();
-            view.ViewModel.Dispose();
-        }
+        TeardownTab(tab);
 
         if (Tabs.TabItems.Count == 0)
         {
@@ -1049,8 +1050,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            IntPtr handle = WindowNative.GetWindowHandle(this);
-            AppWindow appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(handle));
+            AppWindow appWindow = GetAppWindow();
             // 恢复的尺寸可能来自更大的显示器；超出当前工作区会把状态栏顶到屏幕外。
             RectInt32 workArea = DisplayArea
                 .GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary)
@@ -1076,18 +1076,15 @@ public sealed partial class MainWindow : Window
         _fileWatchTimer?.Stop();
         foreach (object item in Tabs.TabItems)
         {
-            if (item is TabViewItem { Content: PdfTabView view })
+            if (item is TabViewItem tab)
             {
-                view.SavePosition();
-                view.Close();
-                view.ViewModel.Dispose();
+                TeardownTab(tab);
             }
         }
 
         try
         {
-            IntPtr handle = WindowNative.GetWindowHandle(this);
-            AppWindow appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(handle));
+            AppWindow appWindow = GetAppWindow();
             _store.Settings.WindowWidth = appWindow.Size.Width;
             _store.Settings.WindowHeight = appWindow.Size.Height;
             _store.SaveSettings();

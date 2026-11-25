@@ -1,13 +1,14 @@
-param(
+﻿param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug'
 )
 
 # 打开 2 页 PDF，磁盘上替换成 3 页版本，确认弹出「文件已变更」并能在点击后重新加载。
 $ErrorActionPreference = 'Stop'
-$base = 'E:\programDevelopment\desktop\PdfDesk'
-$shotDir = Join-Path $env:TEMP 'PdfDesk-verify'
-New-Item -ItemType Directory -Path $shotDir -Force | Out-Null
+
+# Shared Win32/UIA/screenshot helpers.
+. (Join-Path $PSScriptRoot 'verify-common.ps1')
+$base = Split-Path -Parent $PSScriptRoot
 $exe = "$base\src\PdfDesk.App\bin\$Configuration\net10.0-windows10.0.19041.0\win-x64\PdfDesk.exe"
 $pdf = "$base\samples\reload-test.pdf"
 $replacement = "$base\samples\reload-test-3p.pdf"
@@ -50,59 +51,7 @@ New-Pdf $pdf 2
 New-Pdf $replacement 3
 Write-Output "prepared 2-page=$pdf 3-page=$replacement"
 
-Add-Type -AssemblyName System.Drawing
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
 
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class PdfDeskReloadUi {
-    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
-    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr processId);
-    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool join);
-    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hwnd);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int command);
-    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-}
-"@
-
-function Force-Foreground([IntPtr]$handle) {
-    [PdfDeskReloadUi]::ShowWindow($handle, 9) | Out-Null
-    $foreground = [PdfDeskReloadUi]::GetForegroundWindow()
-    $currentThread = [PdfDeskReloadUi]::GetCurrentThreadId()
-    $foregroundThread = [PdfDeskReloadUi]::GetWindowThreadProcessId($foreground, [IntPtr]::Zero)
-    [PdfDeskReloadUi]::AttachThreadInput($currentThread, $foregroundThread, $true) | Out-Null
-    [PdfDeskReloadUi]::BringWindowToTop($handle) | Out-Null
-    [PdfDeskReloadUi]::SetForegroundWindow($handle) | Out-Null
-    [PdfDeskReloadUi]::AttachThreadInput($currentThread, $foregroundThread, $false) | Out-Null
-    Start-Sleep -Milliseconds 400
-}
-
-function Find-ById($parent, [string]$id) {
-    $cond = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
-    return $parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-}
-
-function Save-Shot([IntPtr]$handle, [string]$name) {
-    $winRect = New-Object PdfDeskReloadUi+RECT
-    [PdfDeskReloadUi]::GetWindowRect($handle, [ref]$winRect) | Out-Null
-    $shot = New-Object System.Drawing.Bitmap(($winRect.Right - $winRect.Left), ($winRect.Bottom - $winRect.Top))
-    $graphics = [System.Drawing.Graphics]::FromImage($shot)
-    $hdc = $graphics.GetHdc()
-    [PdfDeskReloadUi]::PrintWindow($handle, $hdc, 2) | Out-Null
-    $graphics.ReleaseHdc($hdc)
-    $graphics.Dispose()
-    $target = Join-Path $shotDir $name
-    $shot.Save($target, [System.Drawing.Imaging.ImageFormat]::Png)
-    $shot.Dispose()
-    Write-Output "screenshot=$target"
-}
 
 foreach ($proc in @(Get-Process PdfDesk -ErrorAction SilentlyContinue)) { $proc.Kill() }
 Start-Sleep -Milliseconds 500

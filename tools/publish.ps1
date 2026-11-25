@@ -1,4 +1,4 @@
-param(
+﻿param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release'
 )
@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 # Compress-Archive 的进度条会刷满控制台，且打包 100 MB 时明显拖慢输出。
 $ProgressPreference = 'SilentlyContinue'
-$base = 'E:\programDevelopment\desktop\PdfDesk'
+$base = Split-Path -Parent $PSScriptRoot
 $output = Join-Path $base "dist\PdfDesk-win-x64\$Configuration"
 $zip = Join-Path $base "dist\PdfDesk-win-x64-$Configuration.zip"
 

@@ -32,12 +32,4 @@ public sealed class RenderQueue
             return _queue.TryDequeue(out request, out _);
         }
     }
-
-    public void Clear()
-    {
-        lock (_gate)
-        {
-            _queue.Clear();
-        }
-    }
 }

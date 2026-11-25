@@ -243,6 +243,56 @@ public class PageTransformTests
     }
 }
 
+public class TileGridTests
+{
+    [Fact]
+    public void SplitsPageIntoDevicePixelTiles()
+    {
+        // 1000×300 点 @scale 1，1 DIP/点：横向两张瓦片、纵向一张。
+        TileGrid grid = TileGrid.For(1000, 300, ZoomMath.BucketUnitsPerScale, 1.0);
+
+        Assert.Equal(2, grid.Columns);
+        Assert.Equal(1, grid.Rows);
+        Assert.Equal(1.0, grid.DipPerTilePixel, 6);
+        Assert.Equal(TileRenderer.TileSize, grid.DipPerTile, 6);
+    }
+
+    [Fact]
+    public void PlaceholderScaleFitsPageIntoSingleTile()
+    {
+        int bucket = ZoomMath.ScaleBucket(TileRenderer.TileSize / 1000.0);
+        TileGrid grid = TileGrid.For(1000, 300, bucket, 1.0);
+
+        Assert.Equal(1, grid.Columns);
+        Assert.Equal(1, grid.Rows);
+    }
+
+    [Fact]
+    public void DipPerTileFollowsZoom()
+    {
+        TileGrid grid = TileGrid.For(1000, 300, ZoomMath.BucketUnitsPerScale, 2.0);
+
+        Assert.Equal(2.0, grid.DipPerTilePixel, 6);
+        Assert.Equal(TileRenderer.TileSize * 2.0, grid.DipPerTile, 6);
+    }
+}
+
+public class PageRotationTests
+{
+    [Theory]
+    [InlineData(0, 0, 0)]
+    [InlineData(1, 0, 1)]
+    [InlineData(0, 1, 1)]
+    [InlineData(3, 1, 0)]
+    [InlineData(2, 3, 1)]
+    public void TotalRotationWrapsQuarterTurns(int pageRotation, int userRotation, int expected)
+    {
+        var page = new PdfPageInfo(0, 612, 792, pageRotation, null);
+
+        Assert.Equal(expected, page.TotalRotation(userRotation));
+    }
+}
+
 public class SelectionRangeTests
 {
     private static int[] Counts(params int[] counts) => counts;

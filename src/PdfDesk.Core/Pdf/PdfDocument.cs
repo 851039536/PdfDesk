@@ -31,8 +31,6 @@ public sealed class PdfDocument : IDisposable
 
                 Rendering.RenderTrace.Write("open: handle ok");
                 PageCount = PdfiumNative.GetPageCount(_handle);
-                Permissions = PdfiumNative.GetDocPermissions(_handle);
-                SecurityHandlerRevision = PdfiumNative.GetSecurityHandlerRevision(_handle);
                 Rendering.RenderTrace.Write($"open: count={PageCount}");
 
                 // 先用第 1 页的尺寸填占位，延迟模式下调用方再分块补齐。
@@ -122,12 +120,6 @@ public sealed class PdfDocument : IDisposable
     public string Path { get; }
 
     public int PageCount { get; }
-
-    public uint Permissions { get; }
-
-    public int SecurityHandlerRevision { get; }
-
-    public bool IsEncrypted => SecurityHandlerRevision >= 0;
 
     public IReadOnlyList<PdfPageInfo> Pages => _pages;
 

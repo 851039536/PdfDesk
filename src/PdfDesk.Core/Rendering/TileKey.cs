@@ -14,10 +14,7 @@ public readonly record struct TileRequest(
     TileKey Key,
     int UserRotation,
     int Priority,
-    int Generation)
-{
-    public int PageIndex => Key.PageIndex;
-}
+    int Generation);
 
 public static class RenderPriority
 {
@@ -28,5 +25,4 @@ public static class RenderPriority
     public const int VisiblePageRemainder = 1;
     public const int AdjacentPage = 2;
     public const int Thumbnail = 3;
-    public const int Prefetch = 4;
 }

@@ -15,7 +15,7 @@ public readonly record struct HighlightRect(double X, double Y, double Width, do
 {
     public static HighlightRect FromBox(PdfCharBox box, PdfPageInfo page, int userRotation, double unitsPerPoint, bool current)
     {
-        int rotation = (page.Rotation + userRotation) & 3;
+        int rotation = page.TotalRotation(userRotation);
         (double x1, double y1) = PageTransform.PageToView(box.Left, box.Bottom, page.RawWidthPoints, page.RawHeightPoints, rotation, unitsPerPoint);
         (double x2, double y2) = PageTransform.PageToView(box.Right, box.Top, page.RawWidthPoints, page.RawHeightPoints, rotation, unitsPerPoint);
 
@@ -110,16 +110,6 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         App.Log("render scheduler started");
 
         RestorePosition = position;
-    }
-
-    /// <summary>Opens with all page boxes resolved (render workers, search, thumbnails, tests).</summary>
-    public static DocumentTabViewModel Open(
-        string path,
-        string? password,
-        AppStateStore store,
-        ReadingPosition? position = null)
-    {
-        return new DocumentTabViewModel(path, password, store, position, PdfDocument.Open(path, password));
     }
 
     /// <summary>
@@ -283,10 +273,8 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         }
 
         int bucket = GetScaleBucket(dpi);
-        double bucketScale = ZoomMath.ScaleFromBucket(bucket);
         double units = Layout.UnitsPerPoint;
-        double dipPerTile = 512.0 * units / bucketScale;
-        if (dipPerTile <= 0)
+        if (units <= 0)
         {
             return;
         }
@@ -304,24 +292,23 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         {
             PdfPageInfo info = Document.Pages[pageIndex];
             PageRect rect = Layout.GetPageRect(pageIndex);
-            int rotation = (info.Rotation + UserRotation) & 3;
+            int rotation = info.TotalRotation(UserRotation);
             (double rotatedWidth, double rotatedHeight) = PageTransform.RotatedSize(
                 info.WidthPoints,
                 info.HeightPoints,
                 UserRotation);
 
-            int columns = Math.Max(1, (int)Math.Ceiling(rotatedWidth * bucketScale / TileRenderer.TileSize));
-            int rows = Math.Max(1, (int)Math.Ceiling(rotatedHeight * bucketScale / TileRenderer.TileSize));
-
+            TileGrid grid = TileGrid.For(rotatedWidth, rotatedHeight, bucket, units);
+            double dipPerTile = grid.DipPerTile;
             int startColumn = 0;
-            int endColumn = columns - 1;
+            int endColumn = grid.Columns - 1;
             if (rect.Width > viewportWidthDip)
             {
                 double pageLeftInView = rect.Left - horizontalOffset + horizontalCenterPad;
                 double xStart = Math.Max(0, -pageLeftInView);
                 double xEnd = Math.Max(0, viewportWidthDip - pageLeftInView);
-                startColumn = Math.Clamp((int)Math.Floor(xStart / dipPerTile), 0, columns - 1);
-                endColumn = Math.Clamp((int)Math.Floor(xEnd / dipPerTile), 0, columns - 1);
+                startColumn = Math.Clamp((int)Math.Floor(xStart / dipPerTile), 0, grid.Columns - 1);
+                endColumn = Math.Clamp((int)Math.Floor(xEnd / dipPerTile), 0, grid.Columns - 1);
             }
 
             bool visible = pageIndex >= first && pageIndex <= last;
@@ -332,19 +319,19 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
             double viewportBottom = offset + viewportHeightDip;
             if (visible)
             {
-                RequestRows(pageIndex, rotation, rows, startColumn, endColumn, rect, offset, viewportBottom, dipPerTile, RenderPriority.VisibleTile, bucket, generation);
+                RequestRows(pageIndex, rotation, grid.Rows, startColumn, endColumn, rect, offset, viewportBottom, dipPerTile, RenderPriority.VisibleTile, bucket, generation);
 
                 // 视口上下各多半屏：继续滚时瓦片已经在了，翻页才接得上。
                 double aheadTop = offset - viewportHeightDip * 0.5;
                 double aheadBottom = viewportBottom + viewportHeightDip * 0.5;
-                RequestRows(pageIndex, rotation, rows, startColumn, endColumn, rect, aheadTop, aheadBottom, dipPerTile, RenderPriority.VisiblePageRemainder, bucket, generation);
+                RequestRows(pageIndex, rotation, grid.Rows, startColumn, endColumn, rect, aheadTop, aheadBottom, dipPerTile, RenderPriority.VisiblePageRemainder, bucket, generation);
                 continue;
             }
 
             // 相邻页只预取靠视口那一屏，避免把整个下一页都排进单线程队列。
             double bandTop = pageIndex < first ? rect.Bottom - viewportHeightDip : rect.Top;
             double bandBottom = pageIndex < first ? rect.Bottom : rect.Top + viewportHeightDip;
-            RequestRows(pageIndex, rotation, rows, startColumn, endColumn, rect, bandTop, bandBottom, dipPerTile, RenderPriority.AdjacentPage, bucket, generation);
+            RequestRows(pageIndex, rotation, grid.Rows, startColumn, endColumn, rect, bandTop, bandBottom, dipPerTile, RenderPriority.AdjacentPage, bucket, generation);
         }
     }
 
@@ -404,10 +391,9 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
     public int GetScaleBucket(double dpi)
     {
         int bucket = ZoomMath.ScaleBucket(Zoom * dpi / 72.0);
-        // Security/perf guard: never rasterize a page larger than 16000 px per side.
-        const double maxRenderPixels = 16000.0;
+        // 与 TileRenderer 共用同一个单边像素上限，超出时压低档位而不是让渲染失败。
         int cap = (int)Math.Floor(
-            maxRenderPixels * ZoomMath.BucketUnitsPerScale / Math.Max(1.0, _maxPageDimensionPoints));
+            TileRenderer.MaxRenderPixelsPerSide * (double)ZoomMath.BucketUnitsPerScale / Math.Max(1.0, _maxPageDimensionPoints));
         return Math.Clamp(bucket, 1, Math.Max(1, Math.Min(ZoomMath.MaxScaleBucket, cap)));
     }
 
@@ -424,7 +410,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
             info.HeightPoints,
             UserRotation);
         double longest = Math.Max(1.0, Math.Max(width, height));
-        int rotation = (info.Rotation + UserRotation) & 3;
+        int rotation = info.TotalRotation(UserRotation);
         int bucket = ZoomMath.ScaleBucket(TileRenderer.TileSize / longest);
         return new TileKey(pageIndex, bucket, rotation, 0, 0);
     }
@@ -490,7 +476,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
             }
 
             PdfPageInfo info = Document.Pages[pageIndex];
-            int rotation = (info.Rotation + UserRotation) & 3;
+            int rotation = info.TotalRotation(UserRotation);
             (_, double y) = PageTransform.PageToView(
                 box.Left,
                 box.Top,
@@ -535,19 +521,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         CurrentPage = Math.Clamp(pageIndex, 0, Math.Max(0, PageCount - 1));
     }
 
-    public void SetDarkReading(bool dark)
-    {
-        if (DarkReading == dark)
-        {
-            return;
-        }
-
-        DarkReading = dark;
-        RepaintRequested?.Invoke();
-    }
-
-    public async Task<SearchResultSet> SearchAsync(
-        SearchOptions options,
+    public async Task<SearchResultSet> SearchAsync(        SearchOptions options,
         IProgress<SearchProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -822,7 +796,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
                     double displayWidth = PageTransform.RotatedSize(info.WidthPoints, info.HeightPoints, userRotation).Width;
                     int bucket = ZoomMath.ScaleBucket(targetPixels / Math.Max(1.0, displayWidth));
                     var request = new TileRequest(
-                        new TileKey(pageIndex, bucket, (info.Rotation + userRotation) & 3, 0, 0),
+                        new TileKey(pageIndex, bucket, info.TotalRotation(userRotation), 0, 0),
                         0,
                         RenderPriority.Thumbnail,
                         Scheduler.Generation);

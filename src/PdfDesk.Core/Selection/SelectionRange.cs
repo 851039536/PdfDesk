@@ -5,13 +5,16 @@ public readonly record struct SelectionSpan(int PageIndex, int Start, int Count)
 /// <summary>Normalizes a drag between two page positions into per-page character spans.</summary>
 public static class SelectionRange
 {
+    /// <summary>一次拖选最多累及多少页，防止在超大文档里全选手滑时创建过多高亮矩形。</summary>
+    public const int MaxPages = 100;
+
     public static IReadOnlyList<SelectionSpan> Build(
         int anchorPage,
         int anchorIndex,
         int targetPage,
         int targetIndex,
         Func<int, int> charCountOfPage,
-        int maxPages = 100)
+        int maxPages = MaxPages)
     {
         var spans = new List<SelectionSpan>();
         if (anchorPage < 0 || targetPage < 0)

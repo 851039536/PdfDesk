@@ -37,10 +37,6 @@ public sealed class TileCache
         }
     }
 
-    public long Hits { get; private set; }
-
-    public long Misses { get; private set; }
-
     public bool TryGet(TileKey key, out TilePixels pixels)
     {
         lock (_gate)
@@ -49,12 +45,10 @@ public sealed class TileCache
             {
                 _lru.Remove(node);
                 _lru.AddFirst(node);
-                Hits++;
                 pixels = node.Value.Pixels;
                 return true;
             }
 
-            Misses++;
             pixels = null!;
             return false;
         }
@@ -85,46 +79,6 @@ public sealed class TileCache
             _bytes += pixels.ByteCount;
 
             TrimLocked(keepKey: key);
-        }
-    }
-
-    public bool Remove(TileKey key)
-    {
-        lock (_gate)
-        {
-            if (!_map.TryGetValue(key, out var node))
-            {
-                return false;
-            }
-
-            _map.Remove(key);
-            _lru.Remove(node);
-            _bytes -= node.Value.Pixels.ByteCount;
-            return true;
-        }
-    }
-
-    /// <summary>Drops cached tiles that were produced for other scales/rotations first.</summary>
-    public void TrimExcept(int pageIndex, int scaleBucket, int rotationQuarter)
-    {
-        lock (_gate)
-        {
-            var node = _lru.Last;
-            while (node is not null)
-            {
-                var previous = node.Previous;
-                if (node.Value.Key.PageIndex != pageIndex ||
-                    node.Value.Key.ScaleBucket != scaleBucket ||
-                    node.Value.Key.RotationQuarter != rotationQuarter)
-                {
-                    if (_bytes > BudgetBytes)
-                    {
-                        RemoveNodeLocked(node);
-                    }
-                }
-
-                node = previous;
-            }
         }
     }
 

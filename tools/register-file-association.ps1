@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$ExePath = '',
     [switch]$Unregister,
     [switch]$MakeDefault

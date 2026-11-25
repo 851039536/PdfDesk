@@ -55,6 +55,10 @@ public static class ZoomMath
         return Math.Clamp(scaled - cursorInViewport, 0, maxOffset);
     }
 
+    /// <summary>
+    /// Ctrl+= / Ctrl+- 逐级缩放的档位。菜单里的百分比档位定义在 MainWindow.xaml，
+    /// 两者用途不同（这里包含 300%/600%/800%，不要求与菜单一致）。
+    /// </summary>
     public static double NextPreset(double current, int direction)
     {
         double[] presets = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];

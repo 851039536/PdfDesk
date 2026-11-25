@@ -8,8 +8,6 @@ internal static class RenderTrace
 
     private static readonly object _gate = new();
 
-    public static bool Enabled => _enabled;
-
     public static void Write(string message)
     {
         if (!_enabled)

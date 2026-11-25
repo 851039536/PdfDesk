@@ -40,8 +40,20 @@ public sealed partial class PdfCanvasHost : UserControl
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr SetCursor(IntPtr cursor);
-    private static readonly bool Diagnostics = Environment.GetEnvironmentVariable("PDFDESK_DIAG") == "1";
-    private const int MaxSelectionPages = 100;
+    private const int MaxSelectionPages = SelectionRange.MaxPages;
+
+    /// <summary>暗色阅读的反相矩阵：RGB 取反后整体提亮，黑白灰保持中性。高清瓦片与低清整页共用。</summary>
+    private static readonly Matrix5x4 DarkInvertMatrix = new()
+    {
+        M11 = -0.9f,
+        M22 = -0.9f,
+        M33 = -0.9f,
+        M44 = 1f,
+        M51 = 0.95f,
+        M52 = 0.95f,
+        M53 = 0.95f,
+        M54 = 0f,
+    };
     private DocumentTabViewModel? _viewModel;
     private int _anchorPage = -1;
     private int _anchorIndex = -1;
@@ -285,10 +297,8 @@ public sealed partial class PdfCanvasHost : UserControl
 
         _viewModel.Rotate();
         UpdateSpacer();
+        // ScrollToPage 内部已经重新排瓦片并触发重绘，这里不再重复一次。
         ScrollToPage(_viewModel.CurrentPage);
-        RequestTiles();
-        Canvas.Invalidate();
-        ViewStateChanged?.Invoke();
     }
 
     public void CopySelection()
@@ -320,7 +330,7 @@ public sealed partial class PdfCanvasHost : UserControl
 
     private static void Diag(string message)
     {
-        if (Diagnostics)
+        if (App.Diagnostics)
         {
             App.Log("diag: " + message);
         }
@@ -531,9 +541,7 @@ public sealed partial class PdfCanvasHost : UserControl
         double horizontalOffset = Scroller.HorizontalOffset;
         double centerPad = GetHorizontalCenterPad();
         int bucket = viewModel.GetScaleBucket(sender.Dpi);
-        double bucketScale = ZoomMath.ScaleFromBucket(bucket);
         double unitsPerPoint = viewModel.Layout.UnitsPerPoint;
-        double dipPerTilePixel = unitsPerPoint / bucketScale;
         // Tiles are 1:1 bitmaps; landing them on fractional device pixels makes
         // Direct2D bilinear-resample every tile and softens text.
         double dipPerDevicePixel = sender.Dpi > 0 ? 96.0 / sender.Dpi : 1.0;
@@ -566,8 +574,8 @@ public sealed partial class PdfCanvasHost : UserControl
             session.FillRectangle(pageBounds, pageColor);
 
             PdfPageInfo info = viewModel.Document.Pages[pageIndex];
-            int rotation = (info.Rotation + viewModel.UserRotation) & 3;
-            if (Diagnostics && !_linkCache.ContainsKey(pageIndex))
+            int rotation = info.TotalRotation(viewModel.UserRotation);
+            if (App.Diagnostics && !_linkCache.ContainsKey(pageIndex))
             {
                 // PDFDESK_DIAG: warming the link cache proves the annotation scan works
                 // and writes the per-page link count to startup.log.
@@ -580,8 +588,10 @@ public sealed partial class PdfCanvasHost : UserControl
             // 高清瓦片往往要几十毫秒才到，先铺整页低清图，缩放/旋转/首次打开都不会看到白页。
             DrawPlaceholder(session, viewModel, pageIndex, rotation, pageBounds);
 
-            int columns = Math.Max(1, (int)Math.Ceiling(rotatedWidth * bucketScale / TileRenderer.TileSize));
-            int rows = Math.Max(1, (int)Math.Ceiling(rotatedHeight * bucketScale / TileRenderer.TileSize));
+            TileGrid grid = TileGrid.For(rotatedWidth, rotatedHeight, bucket, unitsPerPoint);
+            int columns = grid.Columns;
+            int rows = grid.Rows;
+            double dipPerTilePixel = grid.DipPerTilePixel;
 
             for (int row = 0; row < rows; row++)
             {
@@ -767,7 +777,17 @@ public sealed partial class PdfCanvasHost : UserControl
 
     private ColorMatrixEffect GetPlaceholderEffect(int pageIndex, CanvasBitmap bitmap)
     {
-        if (_placeholderEffects.TryGetValue(pageIndex, out ColorMatrixEffect? effect))
+        return GetDarkEffect(_placeholderEffects, pageIndex, bitmap);
+    }
+
+    /// <summary>Cached dark-reading effect for one source bitmap (tile or whole-page placeholder).</summary>
+    private static ColorMatrixEffect GetDarkEffect<TKey>(
+        Dictionary<TKey, ColorMatrixEffect> cache,
+        TKey key,
+        CanvasBitmap bitmap)
+        where TKey : notnull
+    {
+        if (cache.TryGetValue(key, out ColorMatrixEffect? effect))
         {
             return effect;
         }
@@ -775,19 +795,9 @@ public sealed partial class PdfCanvasHost : UserControl
         effect = new ColorMatrixEffect
         {
             Source = bitmap,
-            ColorMatrix = new Matrix5x4
-            {
-                M11 = -0.9f,
-                M22 = -0.9f,
-                M33 = -0.9f,
-                M44 = 1f,
-                M51 = 0.95f,
-                M52 = 0.95f,
-                M53 = 0.95f,
-                M54 = 0f,
-            },
+            ColorMatrix = DarkInvertMatrix,
         };
-        _placeholderEffects[pageIndex] = effect;
+        cache[key] = effect;
         return effect;
     }
 
@@ -877,28 +887,7 @@ public sealed partial class PdfCanvasHost : UserControl
 
     private ColorMatrixEffect GetEffect(TileKey key, CanvasBitmap bitmap)
     {
-        if (_effects.TryGetValue(key, out ColorMatrixEffect? effect))
-        {
-            return effect;
-        }
-
-        effect = new ColorMatrixEffect
-        {
-            Source = bitmap,
-            ColorMatrix = new Matrix5x4
-            {
-                M11 = -0.9f,
-                M22 = -0.9f,
-                M33 = -0.9f,
-                M44 = 1f,
-                M51 = 0.95f,
-                M52 = 0.95f,
-                M53 = 0.95f,
-                M54 = 0f,
-            },
-        };
-        _effects[key] = effect;
-        return effect;
+        return GetDarkEffect(_effects, key, bitmap);
     }
 
     private void PruneBitmaps(HashSet<TileKey>? visibleKeys, HashSet<int>? visiblePages = null)
@@ -1462,7 +1451,7 @@ public sealed partial class PdfCanvasHost : UserControl
         if (link.DestinationYPoints > 0 && link.DestinationPage < _viewModel.PageCount)
         {
             PdfPageInfo info = _viewModel.Document.Pages[link.DestinationPage];
-            int rotation = (info.Rotation + _viewModel.UserRotation) & 3;
+            int rotation = info.TotalRotation(_viewModel.UserRotation);
             (_, double y) = PageTransform.PageToView(
                 0,
                 link.DestinationYPoints,
@@ -1646,7 +1635,7 @@ public sealed partial class PdfCanvasHost : UserControl
         }
 
         PdfPageInfo info = _viewModel.Document.Pages[pageIndex];
-        int rotation = (info.Rotation + _viewModel.UserRotation) & 3;
+        int rotation = info.TotalRotation(_viewModel.UserRotation);
         (pageX, pageY) = PageTransform.ViewToPage(
             localX,
             localY,

@@ -119,49 +119,6 @@ public sealed class PdfTextPage : IDisposable
         }
     }
 
-    public unsafe string GetBoundedText(double left, double top, double right, double bottom)
-    {
-        ThrowIfDisposed();
-        int required;
-        lock (PdfiumGate.Sync)
-        {
-            required = PdfiumNative.TextGetBoundedText(_text, left, top, right, bottom, IntPtr.Zero, 0);
-        }
-
-        if (required <= 0)
-        {
-            return string.Empty;
-        }
-
-        IntPtr buffer = Marshal.AllocHGlobal((required + 1) * sizeof(char));
-        try
-        {
-            int written;
-            lock (PdfiumGate.Sync)
-            {
-                written = PdfiumNative.TextGetBoundedText(_text, left, top, right, bottom, buffer, required + 1);
-            }
-
-            if (written <= 0)
-            {
-                return string.Empty;
-            }
-
-            var span = new ReadOnlySpan<char>((void*)buffer, written);
-            int nul = span.IndexOf('\0');
-            if (nul >= 0)
-            {
-                span = span[..nul];
-            }
-
-            return new string(span);
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-        }
-    }
-
     public unsafe IReadOnlyList<PdfTextMatch> Find(string query, bool matchCase = false, bool wholeWord = false, int limit = 5000)
     {
         ThrowIfDisposed();
@@ -216,8 +173,6 @@ public sealed class PdfTextPage : IDisposable
 
         return matches;
     }
-
-    public bool IsOwnerThread => _document.IsOwnerThread;
 
     private void ThrowIfDisposed()
     {
