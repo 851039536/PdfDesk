@@ -7,6 +7,8 @@ param(
 # 注入方式与 selection-v2.ps1 一致：AttachThreadInput 前台化 + SendInput 绝对坐标。
 $ErrorActionPreference = 'Stop'
 $base = 'E:\programDevelopment\desktop\PdfDesk'
+$shotDir = Join-Path $env:TEMP 'PdfDesk-verify'
+New-Item -ItemType Directory -Path $shotDir -Force | Out-Null
 $exe = "$base\src\PdfDesk.App\bin\$Configuration\net10.0-windows10.0.19041.0\win-x64\PdfDesk.exe"
 $pdf = "$base\samples\links.pdf"
 
@@ -206,9 +208,9 @@ $hdc = $graphics.GetHdc()
 [PdfDeskLinkUi]::PrintWindow($handle, $hdc, 2) | Out-Null
 $graphics.ReleaseHdc($hdc)
 $graphics.Dispose()
-$shot.Save("$base\samples\ui-link.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$shot.Save((Join-Path $shotDir 'ui-link.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $shot.Dispose()
-Write-Output "screenshot=$base\samples\ui-link.png"
+Write-Output "screenshot=$(Join-Path $shotDir 'ui-link.png')"
 
 if (Test-Path $log) {
     Write-Output '--- link diagnostics ---'

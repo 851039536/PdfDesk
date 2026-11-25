@@ -74,7 +74,10 @@ if ($alive) {
                 $graphics.ReleaseHdc($hdc)
             }
             $graphics.Dispose()
-            $shot = 'E:\programDevelopment\desktop\PdfDesk\samples\window.png'
+            # Screenshots go to %TEMP% only, never into the repo (see AGENTS.md).
+            $shotDir = Join-Path $env:TEMP 'PdfDesk-verify'
+            New-Item -ItemType Directory -Path $shotDir -Force | Out-Null
+            $shot = Join-Path $shotDir 'window.png'
             $bitmap.Save($shot, [System.Drawing.Imaging.ImageFormat]::Png)
             $bitmap.Dispose()
             Write-Output "screenshot=$shot"

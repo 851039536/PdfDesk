@@ -5,6 +5,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $base = 'E:\programDevelopment\desktop\PdfDesk'
+$shotDir = Join-Path $env:TEMP 'PdfDesk-verify'
+New-Item -ItemType Directory -Path $shotDir -Force | Out-Null
 $exe = "$base\src\PdfDesk.App\bin\$Configuration\net10.0-windows10.0.19041.0\win-x64\PdfDesk.exe"
 $sample = "$base\tests\PdfDesk.Integration.Tests\fixtures\encrypted.pdf"
 
@@ -59,7 +61,7 @@ function Save-Shot([IntPtr]$handle, [string]$name) {
     [PdfDeskPwd]::PrintWindow($handle, $hdc, 2) | Out-Null
     $graphics.ReleaseHdc($hdc)
     $graphics.Dispose()
-    $path = Join-Path "$base\samples" $name
+    $path = Join-Path $shotDir $name
     $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
     $bitmap.Dispose()
     Write-Output "saved $path"

@@ -6,6 +6,8 @@ param(
 # 打开 2 页 PDF，磁盘上替换成 3 页版本，确认弹出「文件已变更」并能在点击后重新加载。
 $ErrorActionPreference = 'Stop'
 $base = 'E:\programDevelopment\desktop\PdfDesk'
+$shotDir = Join-Path $env:TEMP 'PdfDesk-verify'
+New-Item -ItemType Directory -Path $shotDir -Force | Out-Null
 $exe = "$base\src\PdfDesk.App\bin\$Configuration\net10.0-windows10.0.19041.0\win-x64\PdfDesk.exe"
 $pdf = "$base\samples\reload-test.pdf"
 $replacement = "$base\samples\reload-test-3p.pdf"
@@ -96,7 +98,7 @@ function Save-Shot([IntPtr]$handle, [string]$name) {
     [PdfDeskReloadUi]::PrintWindow($handle, $hdc, 2) | Out-Null
     $graphics.ReleaseHdc($hdc)
     $graphics.Dispose()
-    $target = Join-Path "$base\samples" $name
+    $target = Join-Path $shotDir $name
     $shot.Save($target, [System.Drawing.Imaging.ImageFormat]::Png)
     $shot.Dispose()
     Write-Output "screenshot=$target"

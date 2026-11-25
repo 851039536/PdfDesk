@@ -15,6 +15,10 @@ dotnet test tests/PdfDesk.Integration.Tests/PdfDesk.Integration.Tests.csproj
 - 允许代理执行上述构建/测试（本项目无“禁止构建”约定）。
 - UI 改动必须至少跑一次 `tools/smoke.ps1`（启动 + 窗口截图 + `startup.log`），并列出用户需要真机确认的交互点。
 - 不要为验证 UI 去改全局设施；截图只截 PdfDesk 窗口，不截整个桌面。
+- **截图一律不落盘归档**：验证脚本的截图只写 `%TEMP%\PdfDesk-verify\`（`tools/smoke.ps1` 与各 `*-verify.ps1` 已改为如此），
+  不要复制进仓库、不要新建 `docs/archive/*/` 截图目录、不要往 `samples/` 放截图。
+  要留证据就写文字结论 + 关键数值（窗口尺寸、耗时、白/灰像素比例等）；
+  需要对比前后差异时用文字描述「改前什么样、改后什么样」，不要贴图。
 
 ## 硬性约束
 

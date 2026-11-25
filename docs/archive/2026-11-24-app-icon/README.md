@@ -7,11 +7,10 @@ PdfDesk 之前没有自带图标（`Assets` 为空、csproj 无 `ApplicationIcon
 
 | 文件 | 说明 |
 |---|---|
-| `icon-preview-dark.png` / `icon-preview-light.png` / `icon-preview-white.png` | 最终方案从 ico 里回读的各尺寸实际渲染（三种背景） |
-| `bare-detail.png` | 256 px 全图 + 16/20/24 px 8× 放大，检查小尺寸是否干净 |
-| `variants-dark.png` / `variants-light.png` | 方案对比（`paper` / `fold` / `fold-bare` / `stack`） |
-| `icon-window-check.png` | 发布版启动截图（整窗） |
-| `icon-titlebar-check.png` | 标题栏左上角 3× 放大，确认 16 px 图标已生效 |
+| `tools/make-icon.py` | 图标唯一生成源（默认 `fold-bare`，`--compare <dir>` 可重出候选对比图） |
+| `src/PdfDesk.App/Assets/AppIcon.ico` | 交付的 10 个尺寸多分辨率 ico |
+
+定稿时看过的三种背景各尺寸渲染、256 px + 16/20/24 px 8× 放大细节、四方案（`paper` / `fold` / `fold-bare` / `stack`）对比、发布版整窗与标题栏 3× 放大——这些截图按「截图不入库」规则已删除，结论见下方方案演进与验证两节。
 
 ## 方案演进
 
@@ -45,6 +44,6 @@ PdfDesk 之前没有自带图标（`Assets` 为空、csproj 无 `ApplicationIcon
 
 - `pefile` 读发布版 exe：`RT_GROUP_ICON = 32512`、`RT_ICON = 10`；`Assets/AppIcon.ico` 与仓库内 sha1 一致。
 - 四角 alpha 检查：16/20/24/32 px 四角 alpha 均为 0（真透明，没有被纸或投影占满）。
-- 发布版启动后截图：标题栏左上角已是透明版图标，`startup.log` 无 `SetIcon failed` / `App icon missing`。
+- 发布版启动后目视确认：标题栏左上角已是透明版图标，`startup.log` 无 `SetIcon failed` / `App icon missing`。
 - 旧图标残留属于 Windows 图标缓存：`ie4uinit.exe -show`；任务栏固定项需重新固定，
   「打开方式」里的图标要重跑 `tools/register-file-association.ps1`。

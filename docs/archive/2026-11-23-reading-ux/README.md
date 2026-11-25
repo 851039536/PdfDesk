@@ -1,18 +1,14 @@
 # 归档：2026-11-23 阅读体验批次
 
-这一批工作的存档：改动清单、验证记录、关键截图。
+这一批工作的存档：改动清单与验证记录（截图按仓库规则不落盘，结论均为文字与数值）。
 
 ## 内容
 
 | 文件 | 说明 |
 |---|---|
 | `CHANGELOG.md` | 7 个批次的改动清单、验证汇总、已知限制 |
-| `screenshots/window.png` | 日常阅读界面（状态栏左右分栏、页面投影、工具栏分组） |
-| `screenshots/ui-search.png` | 搜索面板：Aa / 全词开关、结果列表、当前命中橙色高亮 |
-| `screenshots/ui-reload-bar.png` | 文件变更提示条「文件已变更 · 重新加载」 |
-| `screenshots/ui-autoscroll.png` | 拖选到视口底边后自动滚动：回到第 1 页可见整页文字被选中（选区实际已延伸到第 2 页） |
-| `screenshots/ui-large-page2000.png` | 2000 页文档跳到末页（分块打开后正常渲染） |
-| `screenshots/ui-link.png` | 点击页内链接跳转到第 2 页 |
+
+当年随批次保存的窗口截图（日常界面、搜索面板、文件变更提示条、拖选边缘自动滚动、2000 页跳末页、页内链接跳转）已按「截图不入库」规则删除；结论保留在 `docs/verification.md`。
 
 ## 代码层面的落点
 
@@ -40,4 +36,4 @@ dotnet run --project tools/PdfDesk.Bench -- --make-vector samples/vector-4000.pd
 dotnet run --project tools/PdfDesk.Bench -- --tile-bench samples/vector-4000.pdf 2048
 ```
 
-截图均由 `PrintWindow` 抓取（仅 PdfDesk 窗口），脚本会覆盖写入 `samples/ui-*.png`。
+验证脚本仍会 `PrintWindow` 抓图做断言（仅 PdfDesk 窗口），输出只写到 `%TEMP%\PdfDesk-verify\`，不进版本库。

@@ -9,6 +9,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $base = 'E:\programDevelopment\desktop\PdfDesk'
+$shotDir = Join-Path $env:TEMP 'PdfDesk-verify'
+New-Item -ItemType Directory -Path $shotDir -Force | Out-Null
 $exe = "$base\src\PdfDesk.App\bin\$Configuration\net10.0-windows10.0.19041.0\win-x64\PdfDesk.exe"
 $sample = "$base\samples\sample.pdf"
 
@@ -18,6 +20,16 @@ Start-Sleep -Milliseconds 500
 $dir = Join-Path $env:LOCALAPPDATA 'PdfDesk'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $statePath = Join-Path $dir 'state.json'
+
+# 这个脚本会用种子数据覆盖 state.json，跑完必须还原，别把用户的最近文件/阅读位置冲掉。
+$stateBackup = Join-Path $shotDir 'state.backup.json'
+$hadState = Test-Path $statePath
+if ($hadState) { Copy-Item $statePath $stateBackup -Force }
+trap {
+    if ($hadState) { Copy-Item $stateBackup $statePath -Force } else { Remove-Item $statePath -Force -ErrorAction SilentlyContinue }
+    Write-Output "state.json restored after error"
+    break
+}
 $fullPath = (Resolve-Path $sample).Path
 $state = [ordered]@{
     RecentFiles = @($fullPath)
@@ -57,7 +69,7 @@ $hdc = $graphics.GetHdc()
 [PdfDeskRestore]::PrintWindow($handle, $hdc, 2) | Out-Null
 $graphics.ReleaseHdc($hdc)
 $graphics.Dispose()
-$shot = Join-Path "$base\samples" $OutName
+$shot = Join-Path $shotDir $OutName
 $bitmap.Save($shot, [System.Drawing.Imaging.ImageFormat]::Png)
 $bitmap.Dispose()
 Write-Output "saved $shot"
@@ -65,4 +77,10 @@ Write-Output "saved $shot"
 $p.CloseMainWindow() | Out-Null
 Start-Sleep -Seconds 2
 foreach ($proc in @(Get-Process PdfDesk -ErrorAction SilentlyContinue)) { $proc.Kill() }
+if ($hadState) {
+    Copy-Item $stateBackup $statePath -Force
+    Write-Output "state.json restored"
+} else {
+    Remove-Item $statePath -Force -ErrorAction SilentlyContinue
+}
 Write-Output 'restore verification finished'

@@ -6,6 +6,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $base = 'E:\programDevelopment\desktop\PdfDesk'
+$shotDir = Join-Path $env:TEMP 'PdfDesk-verify'
+New-Item -ItemType Directory -Path $shotDir -Force | Out-Null
 $exe = "$base\src\PdfDesk.App\bin\$Configuration\net10.0-windows10.0.19041.0\win-x64\PdfDesk.exe"
 $large = if ($SamplePath) { $SamplePath } else { "$base\samples\large-2000.pdf" }
 if (-not (Test-Path $large)) {
@@ -49,7 +51,7 @@ function Save-Shot([IntPtr]$handle, [string]$name) {
     Start-Sleep -Milliseconds 400
     $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
     $graphics.Dispose()
-    $path = Join-Path "$base\samples" $name
+    $path = Join-Path $shotDir $name
     $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
     $bitmap.Dispose()
     Write-Output "saved $path"

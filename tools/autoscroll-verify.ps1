@@ -6,6 +6,8 @@ param(
 # 拖选到视口底边并保持，验证「边缘自动滚动」能把选区延伸到下一页（第 2 页文字为 Rotated page content）。
 $ErrorActionPreference = 'Stop'
 $base = 'E:\programDevelopment\desktop\PdfDesk'
+$shotDir = Join-Path $env:TEMP 'PdfDesk-verify'
+New-Item -ItemType Directory -Path $shotDir -Force | Out-Null
 $exe = "$base\src\PdfDesk.App\bin\$Configuration\net10.0-windows10.0.19041.0\win-x64\PdfDesk.exe"
 $sample = "$base\samples\sample.pdf"
 
@@ -181,9 +183,9 @@ $hdc = $graphics.GetHdc()
 [PdfDeskAutoScrollUi]::PrintWindow($handle, $hdc, 2) | Out-Null
 $graphics.ReleaseHdc($hdc)
 $graphics.Dispose()
-$shot.Save("$base\samples\ui-autoscroll.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$shot.Save((Join-Path $shotDir 'ui-autoscroll.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $shot.Dispose()
-Write-Output "screenshot=$base\samples\ui-autoscroll.png"
+Write-Output "screenshot=$(Join-Path $shotDir 'ui-autoscroll.png')"
 
 $p.CloseMainWindow() | Out-Null
 Start-Sleep -Seconds 2

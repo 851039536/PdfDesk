@@ -120,7 +120,7 @@ dotnet run --project tools/PdfDesk.Bench -- --tile-bench samples/vector-4000.pdf
 | 冷启动（发布版） | 进程启动 → 窗口激活约 0.87 s，首个页面绘制约 1.38 s |
 | 瓦片缓存 | 100 个 512² 瓦片后占用 77 MB，未超 128 MB 预算 |
 
-截图证据：`samples/ui-search.png`、`ui-search-next.png`、`ui-search-f3.png`、`ui-zoom-50.png`、`ui-page2.png`、`ui-dark.png`、`ui-thumbnails.png`、`ui-sidebar.png`（大纲）、`ui-rotate.png`、`ui-multitab.png`、`ui-restore-page2.png`、`ui-password-open.png`。
+交互验证方式：用 `tools/ui-verify.ps1` 等脚本通过 UIA 驱动真实窗口操作并断言结果（不再保存截图，逐项结论见 `docs/verification.md`）。
 
 已通过 UIA 实测：搜索（2 处命中）、下一处、F3 跳转、50% 缩放、适应宽度 152%、整页 61%、Ctrl+滚轮 100%→115%、400% 缩放、页码跳转到第 2 页并渲染旋转内容、2000 页文档跳转到末页并渲染、大纲与缩略图跳页、Ctrl+G 聚焦页码、Ctrl+0/1、Ctrl+W 关标签、暗色阅读、应用主题切深色/恢复系统、设置缓存 128→64→128、最近文件菜单、Ctrl+O 文件选择框打开新标签、真实 Explorer 拖放打开新标签、单实例双标签、密码流程、续读（含 125% + 旋转）、鼠标拖选 + 复制整页文本（工具栏与 Ctrl+Insert）、链接注释跳转（`tools/link-verify.ps1`，`follow link page=1`）、Ctrl+A 全选复制（跨 2 页）、文件变更提示与重载（`tools/reload-verify.ps1`，2 页→3 页）。状态栏/搜索状态已设置为 UIA LiveRegion Polite。
 

@@ -8,3 +8,8 @@ samples/large-*.pdf
 samples/sample-copy.pdf
 samples/startup.log
 /.workbuddy
+
+# 验证截图不入库（规则见 AGENTS.md「截图一律不落盘归档」）
+samples/*.png
+docs/archive/**/*.png
+docs/archive/**/*.jpg
