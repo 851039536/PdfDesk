@@ -410,6 +410,140 @@ public class SelectionWordTests
     }
 }
 
+public class PageTextLayoutTests
+{
+    /// <summary>一个字符盒：给左下角、宽度和（默认 12pt 的）行高。</summary>
+    private static PdfCharBox Box(int index, double left, double bottom, double width = 10, double height = 12)
+    {
+        return new PdfCharBox(index, left, bottom, left + width, bottom + height);
+    }
+
+    /// <summary>两行，每行 10 个字符；行 1 在 y=700..712，行 2 在 y=680..692。</summary>
+    private static List<PdfCharBox> TwoLines()
+    {
+        var boxes = new List<PdfCharBox>();
+        for (int i = 0; i < 10; i++)
+        {
+            boxes.Add(Box(i, 100 + (i * 10), 700));
+        }
+
+        for (int i = 0; i < 10; i++)
+        {
+            boxes.Add(Box(10 + i, 100 + (i * 10), 680));
+        }
+
+        return boxes;
+    }
+
+    [Fact]
+    public void ClustersCharactersIntoLinesByVerticalBand()
+    {
+        PageTextLayout layout = PageTextLayout.Build(TwoLines());
+
+        Assert.Equal(2, layout.Lines.Count);
+        Assert.Equal(new TextLineBounds(0, 9, 100, 200, 700, 712), layout.Lines[0]);
+        Assert.Equal(new TextLineBounds(10, 19, 100, 200, 680, 692), layout.Lines[1]);
+    }
+
+    [Fact]
+    public void PointInsideCharacterReturnsThatCharacter()
+    {
+        PageTextLayout layout = PageTextLayout.Build(TwoLines());
+
+        // 字符 3 的 x 范围是 130..140。
+        Assert.Equal(3, layout.FindIndexAt(133, 706, allowClamp: false));
+        // 行 2 的字符 12 的 x 范围是 120..130。
+        Assert.Equal(12, layout.FindIndexAt(128, 686, allowClamp: false));
+    }
+
+    [Fact]
+    public void PointInLineGapStaysOnTheCloserLine()
+    {
+        PageTextLayout layout = PageTextLayout.Build(TwoLines());
+
+        // y=698：离行 1 底边 2pt，离行 2 顶边 6pt。旧实现用 4pt 容差会把行 1 算进来。
+        int hit = layout.FindIndexAt(133, 698, allowClamp: true);
+
+        Assert.InRange(hit, 0, 9);
+        Assert.Equal(3, hit);
+    }
+
+    [Fact]
+    public void DraggingPastLineEndStaysOnThatLine()
+    {
+        PageTextLayout layout = PageTextLayout.Build(TwoLines());
+
+        // 行 1 末端以外：应停在行 1 的最后一个字符，而不是跳成页末的字符 19。
+        Assert.Equal(9, layout.FindIndexAt(1000, 706, allowClamp: true));
+        // 行 1 起点左侧：停在行 1 的第一个字符。
+        Assert.Equal(0, layout.FindIndexAt(-50, 706, allowClamp: true));
+    }
+
+    [Fact]
+    public void BlankMarginMissesWhenClickingButClampsWhenDragging()
+    {
+        PageTextLayout layout = PageTextLayout.Build(TwoLines());
+
+        // 页面下部空白：点击不应该在这里起选（旧实现会把锚点拉到页首字符）。
+        Assert.Equal(-1, layout.FindIndexAt(150, 300, allowClamp: false));
+        // 拖选经过空白：吸附到最近的一行，选区继续延伸。
+        Assert.InRange(layout.FindIndexAt(150, 300, allowClamp: true), 10, 19);
+    }
+
+    [Fact]
+    public void EmptyCharacterBoxesAreSkippedButStayInTheLine()
+    {
+        var boxes = new List<PdfCharBox>
+        {
+            Box(0, 100, 700),
+            default,            // 没有几何信息的字符（1）
+            Box(2, 140, 700),
+        };
+
+        PageTextLayout layout = PageTextLayout.Build(boxes);
+
+        TextLineBounds line = Assert.Single(layout.Lines);
+        Assert.Equal(0, line.Start);
+        Assert.Equal(2, line.End);
+        Assert.Equal(2, layout.FindIndexAt(142, 706, allowClamp: false));
+        Assert.Equal(0, layout.FindIndexAt(102, 706, allowClamp: false));
+    }
+
+    [Fact]
+    public void SlightDescenderOverlapDoesNotMergeAdjacentLines()
+    {
+        var boxes = new List<PdfCharBox>
+        {
+            Box(0, 100, 700),
+            Box(1, 110, 690), // 底边比上一行低 10pt，但只重叠 2pt
+        };
+
+        Assert.Equal(2, PageTextLayout.Build(boxes).Lines.Count);
+    }
+
+    [Fact]
+    public void SuperscriptInsideLineBandJoinsTheLine()
+    {
+        var boxes = new List<PdfCharBox>
+        {
+            Box(0, 100, 700),
+            Box(1, 110, 703, width: 4, height: 6), // 上标：完全落在同一竖直带内
+        };
+
+        TextLineBounds line = Assert.Single(PageTextLayout.Build(boxes).Lines);
+        Assert.Equal(1, line.End);
+    }
+
+    [Fact]
+    public void PageWithoutTextHasNoLinesAndNoHit()
+    {
+        PageTextLayout layout = PageTextLayout.Build([]);
+
+        Assert.Empty(layout.Lines);
+        Assert.Equal(-1, layout.FindIndexAt(100, 700, allowClamp: true));
+    }
+}
+
 public class LinkHitTestTests
 {
     private static PdfLink Link(double left, double bottom, double right, double top, string? uri = null)

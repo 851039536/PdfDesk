@@ -28,6 +28,7 @@ public sealed partial class PdfCanvasHost : UserControl
     private readonly Dictionary<int, (int Rotation, CanvasBitmap Bitmap)> _placeholderBitmaps = new();
     private readonly Dictionary<int, ColorMatrixEffect> _placeholderEffects = new();
     private readonly Dictionary<int, PdfTextPage> _selectionPages = new();
+    private readonly Dictionary<int, PageTextLayout> _selectionLayouts = new();
     private readonly Dictionary<int, List<HighlightRect>> _selectionRectsByPage = new();
     private readonly Dictionary<int, List<PdfLink>> _linkCache = new();
     private const int IdcArrow = 32512;
@@ -1065,19 +1066,21 @@ public sealed partial class PdfCanvasHost : UserControl
             return;
         }
 
-        PdfTextPage? textPage = GetSelectionTextPage(pageIndex);
-        if (textPage is null || textPage.CharCount == 0)
+        PageTextLayout? layout = GetSelectionLayout(pageIndex);
+        if (layout is null || layout.Lines.Count == 0)
         {
             return;
         }
 
-        int anchor = textPage.GetCharIndexAt(pageX, pageY);
+        // 点在页内空白（页边距、行间大空隙）：只清掉旧选区，不要把锚点硬拉到页首。
+        int anchor = layout.FindIndexAt(pageX, pageY, allowClamp: false);
         if (anchor < 0)
         {
-            anchor = 0;
+            Diag($"anchor blank page={pageIndex} at={pageX:0},{pageY:0}");
+            ClearSelection();
+            Canvas.Invalidate();
+            return;
         }
-
-        anchor = Math.Clamp(anchor, 0, textPage.CharCount - 1);
 
         if (IsShiftDown() && _anchorPage >= 0)
         {
@@ -1134,19 +1137,20 @@ public sealed partial class PdfCanvasHost : UserControl
 
         UpdateEdgeAutoScroll(position);
 
-        PdfTextPage? textPage = GetSelectionTextPage(pageIndex);
-        if (textPage is null || textPage.CharCount == 0)
+        PageTextLayout? layout = GetSelectionLayout(pageIndex);
+        if (layout is null)
         {
             return;
         }
 
-        int current = textPage.GetCharIndexAt(pageX, pageY);
+        // 拖选时永远吸附到最近的一行/字符：指针滑到行间空白、页面边距也不会跳成页首/页末。
+        int current = layout.FindIndexAt(pageX, pageY, allowClamp: true);
         if (current < 0)
         {
-            current = pageX < 0 ? 0 : textPage.CharCount - 1;
+            return;
         }
 
-        UpdateSelection(pageIndex, Math.Clamp(current, 0, textPage.CharCount - 1));
+        UpdateSelection(pageIndex, current);
         e.Handled = true;
     }
 
@@ -1193,14 +1197,20 @@ public sealed partial class PdfCanvasHost : UserControl
             return;
         }
 
-        PdfTextPage? textPage = GetSelectionTextPage(pageIndex);
-        if (textPage is null || textPage.CharCount == 0)
+        PageTextLayout? layout = GetSelectionLayout(pageIndex);
+        if (layout is null)
         {
             return;
         }
 
-        int index = textPage.GetCharIndexAt(pageX, pageY);
+        int index = layout.FindIndexAt(pageX, pageY, allowClamp: false);
         if (index < 0)
+        {
+            return;
+        }
+
+        PdfTextPage? textPage = GetSelectionTextPage(pageIndex);
+        if (textPage is null)
         {
             return;
         }
@@ -1303,19 +1313,19 @@ public sealed partial class PdfCanvasHost : UserControl
             return;
         }
 
-        PdfTextPage? textPage = GetSelectionTextPage(pageIndex);
-        if (textPage is null || textPage.CharCount == 0)
+        PageTextLayout? layout = GetSelectionLayout(pageIndex);
+        if (layout is null)
         {
             return;
         }
 
-        int index = textPage.GetCharIndexAt(pageX, pageY);
+        int index = layout.FindIndexAt(pageX, pageY, allowClamp: true);
         if (index < 0)
         {
-            index = pageY < 0 ? 0 : textPage.CharCount - 1;
+            return;
         }
 
-        UpdateSelection(pageIndex, Math.Clamp(index, 0, textPage.CharCount - 1));
+        UpdateSelection(pageIndex, index);
     }
 
     private void StopEdgeAutoScroll()
@@ -1597,6 +1607,31 @@ public sealed partial class PdfCanvasHost : UserControl
         }
     }
 
+    /// <summary>行聚类结果按页缓存：拖选期间每次 pointer move 都会命中测试，绝不能重复跑 O(字符) 次原生调用。</summary>
+    private PageTextLayout? GetSelectionLayout(int pageIndex)
+    {
+        if (_selectionLayouts.TryGetValue(pageIndex, out PageTextLayout? cached))
+        {
+            return cached;
+        }
+
+        PdfTextPage? textPage = GetSelectionTextPage(pageIndex);
+        if (textPage is null || textPage.CharCount == 0)
+        {
+            return null;
+        }
+
+        var boxes = new PdfCharBox[textPage.CharCount];
+        for (int i = 0; i < boxes.Length; i++)
+        {
+            boxes[i] = textPage.GetCharBox(i);
+        }
+
+        PageTextLayout layout = PageTextLayout.Build(boxes);
+        _selectionLayouts[pageIndex] = layout;
+        return layout;
+    }
+
     private void ClearSelection()
     {
         foreach (PdfTextPage page in _selectionPages.Values)
@@ -1605,6 +1640,7 @@ public sealed partial class PdfCanvasHost : UserControl
         }
 
         _selectionPages.Clear();
+        _selectionLayouts.Clear();
         _selectionRectsByPage.Clear();
         _selectionText = null;
         _anchorPage = -1;

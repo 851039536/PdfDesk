@@ -188,6 +188,47 @@ public sealed class PdfiumIntegrationTests
     }
 
     [Fact]
+    public void LayoutHitTestKeepsTheDragOnTheLineUnderTheCursor()
+    {
+        string path = PdfFixtureFactory.WriteTempFile();
+        try
+        {
+            using PdfDocument document = PdfDocument.Open(path);
+            using PdfTextPage textPage = document.CreateTextPage(0);
+            var boxes = new PdfCharBox[textPage.CharCount];
+            for (int i = 0; i < boxes.Length; i++)
+            {
+                boxes[i] = textPage.GetCharBox(i);
+            }
+
+            PageTextLayout layout = PageTextLayout.Build(boxes);
+
+            // fixture 的两行文字：24pt 在 y=700，18pt 在 y=650。
+            Assert.Equal(2, layout.Lines.Count);
+            TextLineBounds first = layout.Lines[0];
+            TextLineBounds second = layout.Lines[1];
+            Assert.True(first.End < second.Start, $"lines overlap: {first} / {second}");
+
+            // 两行之间的空白（第二行上方 1pt）：拖选必须留在第二行，不能落到上一行。
+            double betweenX = (second.Left + second.Right) / 2;
+            Assert.InRange(layout.FindIndexAt(betweenX, second.Top + 1, allowClamp: true), second.Start, second.End);
+
+            // 第一行最后一个字符右侧很远处：仍留在第一行，而不是跳成整页最后一个字符。
+            Assert.InRange(
+                layout.FindIndexAt(first.Right + 50, (first.Bottom + first.Top) / 2, allowClamp: true),
+                first.Start,
+                first.End);
+
+            // 页面下部大片空白：点击不在这里起选。
+            Assert.Equal(-1, layout.FindIndexAt(betweenX, 100, allowClamp: false));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void OpensPasswordProtectedPdf()
     {
         string path = Path.Combine(AppContext.BaseDirectory, "fixtures", "encrypted.pdf");
