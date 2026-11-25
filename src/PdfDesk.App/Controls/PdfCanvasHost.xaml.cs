@@ -515,9 +515,11 @@ public sealed partial class PdfCanvasHost : UserControl
         EnsureSelectionCurrent();
         TrackDpi(sender.Dpi);
 
-        Color background = _dark ? Color.FromArgb(255, 30, 30, 30) : Color.FromArgb(255, 238, 238, 238);
+        // 与 App.xaml 的 MacBackgroundBrush 对齐；阴影负责把白页和背景分开，
+        // 不需要再画一圈明显的边框。
+        Color background = _dark ? Color.FromArgb(255, 28, 28, 30) : Color.FromArgb(255, 245, 245, 247);
         Color pageColor = _dark ? Color.FromArgb(255, 24, 24, 24) : Colors.White;
-        Color borderColor = _dark ? Color.FromArgb(60, 255, 255, 255) : Color.FromArgb(35, 0, 0, 0);
+        Color borderColor = _dark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(10, 0, 0, 0);
         session.Clear(background);
         if (!_firstDrawLogged)
         {
@@ -682,17 +684,22 @@ public sealed partial class PdfCanvasHost : UserControl
     }
 
     /// <summary>
-    /// A page's soft drop shadow. Three expanding rectangles with decaying alpha are
-    /// cheap enough to run per frame and stop pages from floating on the backdrop.
+    /// 页面的柔和投影。用多层低透明度矩形由内向外衰减，代替硬边框：
+    /// 白页在浅灰背景上自然浮起来，同时每帧只多几次 FillRectangle。
+    /// 先画大范围淡层再画贴边浓层，叠出来的边缘更接近 Mac 的软阴影。
     /// </summary>
     private static void DrawPageShadow(CanvasDrawingSession session, Rect page, bool dark)
     {
-        int baseAlpha = dark ? 52 : 24;
-        for (int spread = 3; spread >= 1; spread--)
+        // (扩散像素, 该层 alpha)；总量控制在 ~30 以内，避免叠完发黑。
+        (int Spread, byte Alpha)[] layers = dark
+            ? [(8, 4), (5, 6), (3, 9), (1, 12)]
+            : [(8, 3), (5, 5), (3, 7), (1, 10)];
+
+        for (int i = 0; i < layers.Length; i++)
         {
-            byte alpha = (byte)(baseAlpha / spread);
+            (int spread, byte alpha) = layers[i];
             session.FillRectangle(
-                new Rect(page.X - spread, page.Y + 2, page.Width + spread * 2, page.Height + spread),
+                new Rect(page.X - spread, page.Y + 1, page.Width + spread * 2, page.Height + spread * 2),
                 Color.FromArgb(alpha, 0, 0, 0));
         }
     }

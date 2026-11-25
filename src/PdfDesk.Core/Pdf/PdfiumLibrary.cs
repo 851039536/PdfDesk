@@ -4,8 +4,7 @@ namespace PdfDesk.Pdf;
 
 internal static class PdfiumLibrary
 {
-    private static readonly object Gate = new();
-    private static bool _initialized;
+    private static volatile bool _initialized;
 
     public static void EnsureInitialized()
     {
@@ -14,7 +13,8 @@ internal static class PdfiumLibrary
             return;
         }
 
-        lock (Gate)
+        // 与所有 PDFium 调用共用同一把锁：初始化不能和别处的调用并行。
+        lock (PdfiumGate.Sync)
         {
             if (_initialized)
             {

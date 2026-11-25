@@ -23,6 +23,8 @@
 | Ctrl+C 键盘复制 | 合成 Ctrl+C 被安全软件/系统拦截；Ctrl+Insert 与复制按钮已验证同一路径；已注册 Accelerator + KeyDown 兜底 | 已验证（Ctrl+Insert）/ 真机（Ctrl+C 键） |
 | 快捷键提示不再卡在页面上 | 根因：加速键挂在铺满窗口的根 Grid 上，WinUI 会把「Ctrl+O」提示画在鼠标处、文件框关闭后不消失。`KeyboardAcceleratorPlacementMode="Hidden"` 后，同一脚本轮询 30 次（4.5 s）无弹出窗口（修复前持续 ≥2 s）；Ctrl+O / Ctrl+F / Ctrl+1 行为不变 | 已验证 |
 | 滚轮平滑滚动 | 诊断日志：单格 4→132.5，约 220 ms 收敛，无内置分步滚动叠加与回弹；Spacer 层拦截 | 已验证（合成输入） |
+| Mac 风极简 UI | 工具栏按钮改无边框透明底、悬停浮出圆角底色；分组用留白替代竖线；画布背景对齐系统色、页面阴影改多层衰减软投影、边框降到几乎不可见；状态栏去底色块。对比图 `docs/archive/2026-11-24-mac-ui/before.png` / `after.png`，发布版截图 `published.png`。33 单测 + 17 集成测试通过，Debug/Release smoke 无崩溃 | 已验证（截图）/ 真机（主题切换、悬停手感） |
+| 启动闪退（pdfium CHECK） | 崩溃转储定位到 `pdfium!FPDF_LoadPage`，且同时有另一线程在 pdfium 内（文件读取回调）。所有 PDFium 入口加进程级锁 `PdfiumGate`（文档/文本页/渲染/初始化/销毁）；`PDFDESK_TRACE=1` 可输出渲染轨迹到 `%LOCALAPPDATA%\PdfDesk\render-trace.log`。33 单测 + 17 集成测试、Debug/发布版 smoke 通过；问题 PDF 真实打开 4 次未复现，间歇性问题待真机继续观察 | 部分验证（需真机复测） |
 | 翻页连续、无灰屏空档 | 根因：可见页范围把视口底边所在的页又减了 1（`FirstPageIntersecting(bottom)-1`），视口横跨两页时下一页整个不画。修复为「最后一个 top 早于视口底边的页」；同时给 ±1 页预取低清整页与靠视口那一屏瓦片、保留相邻页低清 GPU 图、续读位置改为停稳 700 ms 后落盘。2000 页文档连续滚轮录帧：修复前页尾到下一页之间整屏灰（`docs/archive/2026-11-24-page-turn/before-gray-gap.png`），修复后两页连续、下一页文字已渲染（`after-two-pages.png`）。4 个新单测覆盖跨页/边界/分块加载尺寸更新 | 已验证（合成输入）/ 真机（连续快速滚动手感） |
 | 文字清晰度 | 瓦片桶精度 1/1024；偏移 0 与 46.5 截图对齐后逐像素 diff=0（`ui-sharp-100.png`、`ui-sharp-fractional.png`） | 已验证 |
 | PDF“打开方式”注册 | HKCU 下 ProgID / Applications / OpenWithProgids / RegisteredApplications 写入正确，卸载可完整回滚 | 已验证（注册表）/ 真机（菜单中点选） |

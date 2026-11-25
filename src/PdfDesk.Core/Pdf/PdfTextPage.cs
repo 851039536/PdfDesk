@@ -50,7 +50,12 @@ public sealed class PdfTextPage : IDisposable
         IntPtr buffer = Marshal.AllocHGlobal(bufferChars * sizeof(char));
         try
         {
-            int written = PdfiumNative.TextGetText(_text, startIndex, count, buffer);
+            int written;
+            lock (PdfiumGate.Sync)
+            {
+                written = PdfiumNative.TextGetText(_text, startIndex, count, buffer);
+            }
+
             if (written <= 0)
             {
                 return string.Empty;
@@ -80,7 +85,10 @@ public sealed class PdfTextPage : IDisposable
             return '\0';
         }
 
-        return (char)PdfiumNative.TextGetUnicode(_text, index);
+        lock (PdfiumGate.Sync)
+        {
+            return (char)PdfiumNative.TextGetUnicode(_text, index);
+        }
     }
 
     public PdfCharBox GetCharBox(int index)
@@ -91,24 +99,35 @@ public sealed class PdfTextPage : IDisposable
             return default;
         }
 
-        if (PdfiumNative.TextGetCharBox(_text, index, out double left, out double right, out double bottom, out double top) == 0)
+        lock (PdfiumGate.Sync)
         {
-            return default;
-        }
+            if (PdfiumNative.TextGetCharBox(_text, index, out double left, out double right, out double bottom, out double top) == 0)
+            {
+                return default;
+            }
 
-        return new PdfCharBox(index, left, bottom, right, top);
+            return new PdfCharBox(index, left, bottom, right, top);
+        }
     }
 
     public int GetCharIndexAt(double pageX, double pageY, double tolerance = 4)
     {
         ThrowIfDisposed();
-        return PdfiumNative.TextGetCharIndexAtPos(_text, pageX, pageY, tolerance, tolerance);
+        lock (PdfiumGate.Sync)
+        {
+            return PdfiumNative.TextGetCharIndexAtPos(_text, pageX, pageY, tolerance, tolerance);
+        }
     }
 
     public unsafe string GetBoundedText(double left, double top, double right, double bottom)
     {
         ThrowIfDisposed();
-        int required = PdfiumNative.TextGetBoundedText(_text, left, top, right, bottom, IntPtr.Zero, 0);
+        int required;
+        lock (PdfiumGate.Sync)
+        {
+            required = PdfiumNative.TextGetBoundedText(_text, left, top, right, bottom, IntPtr.Zero, 0);
+        }
+
         if (required <= 0)
         {
             return string.Empty;
@@ -117,7 +136,12 @@ public sealed class PdfTextPage : IDisposable
         IntPtr buffer = Marshal.AllocHGlobal((required + 1) * sizeof(char));
         try
         {
-            int written = PdfiumNative.TextGetBoundedText(_text, left, top, right, bottom, buffer, required + 1);
+            int written;
+            lock (PdfiumGate.Sync)
+            {
+                written = PdfiumNative.TextGetBoundedText(_text, left, top, right, bottom, buffer, required + 1);
+            }
+
             if (written <= 0)
             {
                 return string.Empty;
@@ -161,29 +185,32 @@ public sealed class PdfTextPage : IDisposable
 
         fixed (byte* patternPtr = pattern)
         {
-            IntPtr handle = PdfiumNative.TextFindStart(_text, (IntPtr)patternPtr, flags, 0);
-            if (handle == IntPtr.Zero)
+            lock (PdfiumGate.Sync)
             {
-                return matches;
-            }
-
-            try
-            {
-                while (PdfiumNative.TextFindNext(handle) != 0)
+                IntPtr handle = PdfiumNative.TextFindStart(_text, (IntPtr)patternPtr, flags, 0);
+                if (handle == IntPtr.Zero)
                 {
-                    matches.Add(new PdfTextMatch(
-                        PdfiumNative.TextGetSchResultIndex(handle),
-                        PdfiumNative.TextGetSchCount(handle)));
+                    return matches;
+                }
 
-                    if (matches.Count >= limit)
+                try
+                {
+                    while (PdfiumNative.TextFindNext(handle) != 0)
                     {
-                        break;
+                        matches.Add(new PdfTextMatch(
+                            PdfiumNative.TextGetSchResultIndex(handle),
+                            PdfiumNative.TextGetSchCount(handle)));
+
+                        if (matches.Count >= limit)
+                        {
+                            break;
+                        }
                     }
                 }
-            }
-            finally
-            {
-                PdfiumNative.TextFindClose(handle);
+                finally
+                {
+                    PdfiumNative.TextFindClose(handle);
+                }
             }
         }
 
@@ -218,7 +245,11 @@ public sealed class PdfTextPage : IDisposable
             return;
         }
 
-        PdfiumNative.TextClosePage(_text);
+        lock (PdfiumGate.Sync)
+        {
+            PdfiumNative.TextClosePage(_text);
+        }
+
         PdfDocument.ClosePageHandle(_page);
     }
 }

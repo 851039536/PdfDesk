@@ -17,8 +17,8 @@
 
         <Border
             x:Name="SearchBar"
-            Padding="8,6"
-            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            Padding="10,8"
+            Background="{ThemeResource MacSurfaceBrush}"
             Visibility="Collapsed">
             <Grid ColumnSpacing="6">
                 <Grid.ColumnDefinitions>
@@ -33,6 +33,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBox
                     x:Name="SearchBox"
+                    CornerRadius="6"
                     AutomationProperties.AutomationId="SearchBox"
                     AutomationProperties.Name="搜索内容"
                     KeyDown="OnSearchKeyDown"
@@ -43,6 +44,7 @@
                     AutomationProperties.AutomationId="SearchCaseToggle"
                     AutomationProperties.Name="区分大小写"
                     Click="OnSearchOptionClick"
+                    Style="{StaticResource MacCompactToggleStyle}"
                     ToolTipService.ToolTip="区分大小写"
                     Content="Aa" />
                 <ToggleButton
@@ -51,6 +53,7 @@
                     AutomationProperties.AutomationId="SearchWordToggle"
                     AutomationProperties.Name="全词匹配"
                     Click="OnSearchOptionClick"
+                    Style="{StaticResource MacCompactToggleStyle}"
                     ToolTipService.ToolTip="全词匹配"
                     Content="全词" />
                 <Button
@@ -58,7 +61,8 @@
                     AutomationProperties.AutomationId="SearchButton"
                     AutomationProperties.Name="执行搜索"
                     Click="OnSearchClick"
-                    Content="搜索" />
+                    Content="搜索"
+                    Style="{StaticResource MacCompactButtonStyle}" />
                 <TextBlock
                     x:Name="SearchStatus"
                     Grid.Column="4"
@@ -66,22 +70,26 @@
                     AutomationProperties.LiveSetting="Polite"
                     VerticalAlignment="Center"
                     FontSize="12"
+                    Foreground="{ThemeResource MacSubtleTextBrush}"
                     TextTrimming="CharacterEllipsis" />
                 <Button
                     Grid.Column="5"
                     AutomationProperties.AutomationId="SearchPrevButton"
                     Click="OnPrevClick"
-                    Content="上一处" />
+                    Content="上一处"
+                    Style="{StaticResource MacCompactButtonStyle}" />
                 <Button
                     Grid.Column="6"
                     AutomationProperties.AutomationId="SearchNextButton"
                     Click="OnNextClick"
-                    Content="下一处" />
+                    Content="下一处"
+                    Style="{StaticResource MacCompactButtonStyle}" />
                 <Button
                     Grid.Column="7"
                     AutomationProperties.AutomationId="SearchCloseButton"
                     Click="OnCloseSearchClick"
-                    Content="关闭" />
+                    Content="关闭"
+                    Style="{StaticResource MacCompactButtonStyle}" />
             </Grid>
         </Border>
 
@@ -89,9 +97,7 @@
             x:Name="ResultsPanel"
             Grid.Row="1"
             MaxHeight="210"
-            Background="{ThemeResource LayerFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-            BorderThickness="0,1,0,1"
+            Background="{ThemeResource MacSurfaceBrush}"
             Visibility="Collapsed">
             <ListView
                 x:Name="ResultList"
@@ -101,7 +107,7 @@
                 SelectionMode="Single">
                 <ListView.ItemTemplate>
                     <DataTemplate>
-                        <Grid Padding="2,3" ColumnSpacing="10">
+                        <Grid Padding="4,4" ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="64" />
                                 <ColumnDefinition Width="*" />

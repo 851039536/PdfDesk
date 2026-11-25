@@ -21,40 +21,51 @@ public sealed class PdfDocument : IDisposable
 
         try
         {
-            _handle = PdfiumNative.LoadCustomDocument(ref _file.Access, password);
-            if (_handle == IntPtr.Zero)
+            lock (PdfiumGate.Sync)
             {
-                throw new PdfiumException((PdfError)PdfiumNative.GetLastError(), path);
+                _handle = PdfiumNative.LoadCustomDocument(ref _file.Access, password);
+                if (_handle == IntPtr.Zero)
+                {
+                    throw new PdfiumException((PdfError)PdfiumNative.GetLastError(), path);
+                }
+
+                Rendering.RenderTrace.Write("open: handle ok");
+                PageCount = PdfiumNative.GetPageCount(_handle);
+                Permissions = PdfiumNative.GetDocPermissions(_handle);
+                SecurityHandlerRevision = PdfiumNative.GetSecurityHandlerRevision(_handle);
+                Rendering.RenderTrace.Write($"open: count={PageCount}");
+
+                // 先用第 1 页的尺寸填占位，延迟模式下调用方再分块补齐。
+                // （绝大多数 PDF 每页同尺寸，占位不会让布局在补齐时跳动。）
+                PdfPageInfo prototype = PageCount > 0 ? ReadPageInfo(0) : new PdfPageInfo(0, 612, 792, 0, null);
+                Rendering.RenderTrace.Write("open: page0 info");
+                _pages = new PdfPageInfo[PageCount];
+                for (int i = 0; i < PageCount; i++)
+                {
+                    _pages[i] = i == 0
+                        ? prototype
+                        : new PdfPageInfo(i, prototype.WidthPoints, prototype.HeightPoints, prototype.Rotation, null);
+                }
+
+                _loadedPageInfoCount = PageCount > 0 ? 1 : 0;
+                if (!deferPageInfos)
+                {
+                    LoadAllPageInfos();
+                    Rendering.RenderTrace.Write("open: all page infos");
+                }
+
+                Metadata = ReadMetadata();
+                Rendering.RenderTrace.Write($"doc opened pages={PageCount} defer={deferPageInfos}");
             }
-
-            PageCount = PdfiumNative.GetPageCount(_handle);
-            Permissions = PdfiumNative.GetDocPermissions(_handle);
-            SecurityHandlerRevision = PdfiumNative.GetSecurityHandlerRevision(_handle);
-
-            // 先用第 1 页的尺寸填占位，延迟模式下调用方再分块补齐。
-            // （绝大多数 PDF 每页同尺寸，占位不会让布局在补齐时跳动。）
-            PdfPageInfo prototype = PageCount > 0 ? ReadPageInfo(0) : new PdfPageInfo(0, 612, 792, 0, null);
-            _pages = new PdfPageInfo[PageCount];
-            for (int i = 0; i < PageCount; i++)
-            {
-                _pages[i] = i == 0
-                    ? prototype
-                    : new PdfPageInfo(i, prototype.WidthPoints, prototype.HeightPoints, prototype.Rotation, null);
-            }
-
-            _loadedPageInfoCount = PageCount > 0 ? 1 : 0;
-            if (!deferPageInfos)
-            {
-                LoadAllPageInfos();
-            }
-
-            Metadata = ReadMetadata();
         }
         catch
         {
             if (_handle != IntPtr.Zero)
             {
-                PdfiumNative.CloseDocument(_handle);
+                lock (PdfiumGate.Sync)
+                {
+                    PdfiumNative.CloseDocument(_handle);
+                }
             }
 
             _file.Dispose();
@@ -88,11 +99,14 @@ public sealed class PdfDocument : IDisposable
         ThrowIfDisposed();
 
         int loaded = 0;
-        while (loaded < count && _loadedPageInfoCount < PageCount)
+        lock (PdfiumGate.Sync)
         {
-            _pages[_loadedPageInfoCount] = ReadPageInfo(_loadedPageInfoCount);
-            _loadedPageInfoCount++;
-            loaded++;
+            while (loaded < count && _loadedPageInfoCount < PageCount)
+            {
+                _pages[_loadedPageInfoCount] = ReadPageInfo(_loadedPageInfoCount);
+                _loadedPageInfoCount++;
+                loaded++;
+            }
         }
 
         return loaded;
@@ -132,11 +146,14 @@ public sealed class PdfDocument : IDisposable
         ThrowIfDisposed();
 
         var result = new List<PdfOutlineNode>();
-        IntPtr child = PdfiumNative.BookmarkGetFirstChild(_handle, IntPtr.Zero);
-        while (child != IntPtr.Zero)
+        lock (PdfiumGate.Sync)
         {
-            result.Add(CreateOutlineNode(child));
-            child = PdfiumNative.BookmarkGetNextSibling(_handle, child);
+            IntPtr child = PdfiumNative.BookmarkGetFirstChild(_handle, IntPtr.Zero);
+            while (child != IntPtr.Zero)
+            {
+                result.Add(CreateOutlineNode(child));
+                child = PdfiumNative.BookmarkGetNextSibling(_handle, child);
+            }
         }
 
         return result;
@@ -147,34 +164,44 @@ public sealed class PdfDocument : IDisposable
         EnsureOwnerThread();
         ThrowIfDisposed();
 
-        IntPtr page = PdfiumNative.LoadPage(_handle, pageIndex);
-        if (page == IntPtr.Zero)
+        lock (PdfiumGate.Sync)
         {
-            throw new PdfiumException(PdfError.Page, Path);
-        }
+            IntPtr page = PdfiumNative.LoadPage(_handle, pageIndex);
+            if (page == IntPtr.Zero)
+            {
+                throw new PdfiumException(PdfError.Page, Path);
+            }
 
-        IntPtr text = PdfiumNative.TextLoadPage(page);
-        if (text == IntPtr.Zero)
-        {
-            PdfiumNative.ClosePage(page);
-            throw new PdfiumException(PdfError.Page, Path);
-        }
+            IntPtr text = PdfiumNative.TextLoadPage(page);
+            if (text == IntPtr.Zero)
+            {
+                PdfiumNative.ClosePage(page);
+                throw new PdfiumException(PdfError.Page, Path);
+            }
 
-        return new PdfTextPage(this, page, text);
+            return new PdfTextPage(this, page, text);
+        }
     }
 
     internal IntPtr LoadPageHandle(int pageIndex)
     {
         EnsureOwnerThread();
         ThrowIfDisposed();
-        return PdfiumNative.LoadPage(_handle, pageIndex);
+        lock (PdfiumGate.Sync)
+        {
+            Rendering.RenderTrace.Write($"loadpagehandle p{pageIndex}");
+            return PdfiumNative.LoadPage(_handle, pageIndex);
+        }
     }
 
     internal static void ClosePageHandle(IntPtr page)
     {
         if (page != IntPtr.Zero)
         {
-            PdfiumNative.ClosePage(page);
+            lock (PdfiumGate.Sync)
+            {
+                PdfiumNative.ClosePage(page);
+            }
         }
     }
 
@@ -220,6 +247,7 @@ public sealed class PdfDocument : IDisposable
 
     private PdfPageInfo ReadPageInfo(int index)
     {
+        Rendering.RenderTrace.Write($"readpageinfo p{index}");
         if (PdfiumNative.GetPageSizeByIndexF(_handle, index, out FS_SIZEF size) == 0)
         {
             size.width = 612f;
@@ -340,10 +368,20 @@ public sealed class PdfDocument : IDisposable
             return links;
         }
 
+        lock (PdfiumGate.Sync)
+        {
+            CollectLinks(pageIndex, links);
+        }
+
+        return links;
+    }
+
+    private void CollectLinks(int pageIndex, List<PdfLink> links)
+    {
         IntPtr page = LoadPageHandle(pageIndex);
         if (page == IntPtr.Zero)
         {
-            return links;
+            return;
         }
 
         try
@@ -408,8 +446,6 @@ public sealed class PdfDocument : IDisposable
         {
             ClosePageHandle(page);
         }
-
-        return links;
     }
 
     /// <summary>Y coordinate of a destination in page space, or 0 when it only names a page.</summary>
@@ -436,7 +472,11 @@ public sealed class PdfDocument : IDisposable
         }
 
         _disposed = true;
-        PdfiumNative.CloseDocument(_handle);
+        lock (PdfiumGate.Sync)
+        {
+            PdfiumNative.CloseDocument(_handle);
+        }
+
         _file.Dispose();
     }
 }

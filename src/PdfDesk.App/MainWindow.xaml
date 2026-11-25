@@ -11,7 +11,7 @@
     <Grid
         x:Name="RootLayout"
         AllowDrop="True"
-        Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+        Background="{ThemeResource MacBackgroundBrush}"
         DragOver="OnDragOver"
         Drop="OnDrop"
         KeyboardAcceleratorPlacementMode="Hidden">
@@ -40,135 +40,142 @@
             </InfoBar.ActionButton>
         </InfoBar>
 
-        <Grid Grid.Row="1" Padding="8,6" ColumnSpacing="6">
+        <!-- 工具栏：分组之间靠留白分隔，不再画竖线；按钮只在悬停时浮出圆角底色。 -->
+        <Grid Grid.Row="1" Padding="12,9">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Orientation="Horizontal" Spacing="4">
-                <Button
-                    AutomationProperties.AutomationId="OpenButton"
-                    AutomationProperties.Name="打开 PDF"
-                    Click="OnOpenClick"
-                    ToolTipService.ToolTip="打开 PDF (Ctrl+O)">
-                    <SymbolIcon Symbol="OpenFile" />
-                </Button>
-                <Button
-                    AutomationProperties.AutomationId="RecentButton"
-                    AutomationProperties.Name="最近打开的文件"
-                    ToolTipService.ToolTip="最近打开">
-                    <SymbolIcon Symbol="Clock" />
-                    <Button.Flyout>
-                        <MenuFlyout x:Name="RecentFlyout" Opening="OnRecentFlyoutOpening" />
-                    </Button.Flyout>
-                </Button>
-                <Border
-                    Width="1"
-                    Height="20"
-                    Margin="4,0"
-                    VerticalAlignment="Center"
-                    Background="{ThemeResource ControlStrokeColorDefaultBrush}" />
-                <Button
-                    AutomationProperties.Name="缩小"
-                    Click="OnZoomOutClick"
-                    ToolTipService.ToolTip="缩小 (Ctrl+-)">
-                    <SymbolIcon Symbol="ZoomOut" />
-                </Button>
-                <ComboBox
-                    x:Name="ZoomBox"
-                    Width="118"
-                    AutomationProperties.AutomationId="ZoomBox"
-                    AutomationProperties.Name="缩放比例"
-                    SelectionChanged="OnZoomPresetChanged"
-                    ToolTipService.ToolTip="缩放">
-                    <ComboBoxItem Content="适应宽度" Tag="fitwidth" />
-                    <ComboBoxItem Content="整页" Tag="fitpage" />
-                    <ComboBoxItem Content="25%" Tag="0.25" />
-                    <ComboBoxItem Content="50%" Tag="0.5" />
-                    <ComboBoxItem Content="75%" Tag="0.75" />
-                    <ComboBoxItem Content="100%" Tag="1.0" />
-                    <ComboBoxItem Content="125%" Tag="1.25" />
-                    <ComboBoxItem Content="150%" Tag="1.5" />
-                    <ComboBoxItem Content="200%" Tag="2.0" />
-                    <ComboBoxItem Content="400%" Tag="4.0" />
-                </ComboBox>
-                <Button
-                    AutomationProperties.Name="放大"
-                    Click="OnZoomInClick"
-                    ToolTipService.ToolTip="放大 (Ctrl+=)">
-                    <SymbolIcon Symbol="ZoomIn" />
-                </Button>
-                <Border
-                    Width="1"
-                    Height="20"
-                    Margin="4,0"
-                    VerticalAlignment="Center"
-                    Background="{ThemeResource ControlStrokeColorDefaultBrush}" />
-                <Button
-                    AutomationProperties.AutomationId="RotateButton"
-                    AutomationProperties.Name="旋转 90 度"
-                    Click="OnRotateClick"
-                    ToolTipService.ToolTip="旋转 90°">
-                    <SymbolIcon Symbol="Rotate" />
-                </Button>
-                <Button
-                    AutomationProperties.AutomationId="CopyButton"
-                    AutomationProperties.Name="复制选中的文本"
-                    Click="OnCopyClick"
-                    ToolTipService.ToolTip="复制选中 (Ctrl+C)">
-                    <SymbolIcon Symbol="Copy" />
-                </Button>
-                <Button
-                    AutomationProperties.AutomationId="FindButton"
-                    AutomationProperties.Name="搜索"
-                    Click="OnFindClick"
-                    ToolTipService.ToolTip="搜索 (Ctrl+F)">
-                    <SymbolIcon Symbol="Find" />
-                </Button>
-                <Border
-                    Width="1"
-                    Height="20"
-                    Margin="4,0"
-                    VerticalAlignment="Center"
-                    Background="{ThemeResource ControlStrokeColorDefaultBrush}" />
-                <ToggleButton
-                    x:Name="SidebarToggle"
-                    AutomationProperties.AutomationId="SidebarToggle"
-                    AutomationProperties.Name="切换侧栏"
-                    Click="OnSidebarClick"
-                    ToolTipService.ToolTip="侧栏">
-                    <SymbolIcon Symbol="List" />
-                </ToggleButton>
-                <ToggleButton
-                    x:Name="DarkToggle"
-                    AutomationProperties.AutomationId="DarkToggle"
-                    AutomationProperties.Name="暗色阅读"
-                    Click="OnDarkClick"
-                    ToolTipService.ToolTip="暗色阅读 (Ctrl+Shift+D)">
-                    <SymbolIcon Symbol="Preview" />
-                </ToggleButton>
-                <Button
-                    AutomationProperties.AutomationId="SettingsButton"
-                    AutomationProperties.Name="设置"
-                    ToolTipService.ToolTip="设置">
-                    <SymbolIcon Symbol="Setting" />
-                    <Button.Flyout>
-                        <MenuFlyout x:Name="SettingsFlyout">
-                            <MenuFlyoutSubItem Text="主题" AutomationProperties.AutomationId="ThemeSubMenu">
-                                <RadioMenuFlyoutItem x:Name="ThemeSystemItem" AutomationProperties.AutomationId="ThemeSystemItem" Click="OnThemeClick" GroupName="Theme" Tag="System" Text="跟随系统" />
-                                <RadioMenuFlyoutItem x:Name="ThemeLightItem" AutomationProperties.AutomationId="ThemeLightItem" Click="OnThemeClick" GroupName="Theme" Tag="Light" Text="浅色" />
-                                <RadioMenuFlyoutItem x:Name="ThemeDarkItem" AutomationProperties.AutomationId="ThemeDarkItem" Click="OnThemeClick" GroupName="Theme" Tag="Dark" Text="深色" />
-                            </MenuFlyoutSubItem>
-                            <MenuFlyoutSubItem Text="瓦片缓存（新标签页生效）" AutomationProperties.AutomationId="CacheSubMenu">
-                                <RadioMenuFlyoutItem x:Name="Cache64Item" AutomationProperties.AutomationId="Cache64Item" Click="OnCacheClick" GroupName="Cache" Tag="64" Text="64 MB" />
-                                <RadioMenuFlyoutItem x:Name="Cache128Item" AutomationProperties.AutomationId="Cache128Item" Click="OnCacheClick" GroupName="Cache" Tag="128" Text="128 MB" />
-                                <RadioMenuFlyoutItem x:Name="Cache256Item" AutomationProperties.AutomationId="Cache256Item" Click="OnCacheClick" GroupName="Cache" Tag="256" Text="256 MB" />
-                            </MenuFlyoutSubItem>
-                            <MenuFlyoutItem Click="OnOpenSettingsFolderClick" Text="打开配置文件夹" />
-                        </MenuFlyout>
-                    </Button.Flyout>
-                </Button>
+            <StackPanel Orientation="Horizontal" Spacing="14">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Button
+                        AutomationProperties.AutomationId="OpenButton"
+                        AutomationProperties.Name="打开 PDF"
+                        Click="OnOpenClick"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="打开 PDF (Ctrl+O)">
+                        <SymbolIcon Symbol="OpenFile" />
+                    </Button>
+                    <Button
+                        AutomationProperties.AutomationId="RecentButton"
+                        AutomationProperties.Name="最近打开的文件"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="最近打开">
+                        <SymbolIcon Symbol="Clock" />
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="RecentFlyout" Opening="OnRecentFlyoutOpening" />
+                        </Button.Flyout>
+                    </Button>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Button
+                        AutomationProperties.Name="缩小"
+                        Click="OnZoomOutClick"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="缩小 (Ctrl+-)">
+                        <SymbolIcon Symbol="ZoomOut" />
+                    </Button>
+                    <ComboBox
+                        x:Name="ZoomBox"
+                        Width="104"
+                        MinHeight="28"
+                        Padding="10,3,8,3"
+                        AutomationProperties.AutomationId="ZoomBox"
+                        AutomationProperties.Name="缩放比例"
+                        CornerRadius="6"
+                        SelectionChanged="OnZoomPresetChanged"
+                        ToolTipService.ToolTip="缩放">
+                        <ComboBoxItem Content="适应宽度" Tag="fitwidth" />
+                        <ComboBoxItem Content="整页" Tag="fitpage" />
+                        <ComboBoxItem Content="25%" Tag="0.25" />
+                        <ComboBoxItem Content="50%" Tag="0.5" />
+                        <ComboBoxItem Content="75%" Tag="0.75" />
+                        <ComboBoxItem Content="100%" Tag="1.0" />
+                        <ComboBoxItem Content="125%" Tag="1.25" />
+                        <ComboBoxItem Content="150%" Tag="1.5" />
+                        <ComboBoxItem Content="200%" Tag="2.0" />
+                        <ComboBoxItem Content="400%" Tag="4.0" />
+                    </ComboBox>
+                    <Button
+                        AutomationProperties.Name="放大"
+                        Click="OnZoomInClick"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="放大 (Ctrl+=)">
+                        <SymbolIcon Symbol="ZoomIn" />
+                    </Button>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Button
+                        AutomationProperties.AutomationId="RotateButton"
+                        AutomationProperties.Name="旋转 90 度"
+                        Click="OnRotateClick"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="旋转 90°">
+                        <SymbolIcon Symbol="Rotate" />
+                    </Button>
+                    <Button
+                        AutomationProperties.AutomationId="CopyButton"
+                        AutomationProperties.Name="复制选中的文本"
+                        Click="OnCopyClick"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="复制选中 (Ctrl+C)">
+                        <SymbolIcon Symbol="Copy" />
+                    </Button>
+                    <Button
+                        AutomationProperties.AutomationId="FindButton"
+                        AutomationProperties.Name="搜索"
+                        Click="OnFindClick"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="搜索 (Ctrl+F)">
+                        <SymbolIcon Symbol="Find" />
+                    </Button>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                    <ToggleButton
+                        x:Name="SidebarToggle"
+                        AutomationProperties.AutomationId="SidebarToggle"
+                        AutomationProperties.Name="切换侧栏"
+                        Click="OnSidebarClick"
+                        Style="{StaticResource MacToolbarToggleStyle}"
+                        ToolTipService.ToolTip="侧栏">
+                        <SymbolIcon Symbol="List" />
+                    </ToggleButton>
+                    <ToggleButton
+                        x:Name="DarkToggle"
+                        AutomationProperties.AutomationId="DarkToggle"
+                        AutomationProperties.Name="暗色阅读"
+                        Click="OnDarkClick"
+                        Style="{StaticResource MacToolbarToggleStyle}"
+                        ToolTipService.ToolTip="暗色阅读 (Ctrl+Shift+D)">
+                        <SymbolIcon Symbol="Preview" />
+                    </ToggleButton>
+                    <Button
+                        AutomationProperties.AutomationId="SettingsButton"
+                        AutomationProperties.Name="设置"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="设置">
+                        <SymbolIcon Symbol="Setting" />
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="SettingsFlyout">
+                                <MenuFlyoutSubItem Text="主题" AutomationProperties.AutomationId="ThemeSubMenu">
+                                    <RadioMenuFlyoutItem x:Name="ThemeSystemItem" AutomationProperties.AutomationId="ThemeSystemItem" Click="OnThemeClick" GroupName="Theme" Tag="System" Text="跟随系统" />
+                                    <RadioMenuFlyoutItem x:Name="ThemeLightItem" AutomationProperties.AutomationId="ThemeLightItem" Click="OnThemeClick" GroupName="Theme" Tag="Light" Text="浅色" />
+                                    <RadioMenuFlyoutItem x:Name="ThemeDarkItem" AutomationProperties.AutomationId="ThemeDarkItem" Click="OnThemeClick" GroupName="Theme" Tag="Dark" Text="深色" />
+                                </MenuFlyoutSubItem>
+                                <MenuFlyoutSubItem Text="瓦片缓存（新标签页生效）" AutomationProperties.AutomationId="CacheSubMenu">
+                                    <RadioMenuFlyoutItem x:Name="Cache64Item" AutomationProperties.AutomationId="Cache64Item" Click="OnCacheClick" GroupName="Cache" Tag="64" Text="64 MB" />
+                                    <RadioMenuFlyoutItem x:Name="Cache128Item" AutomationProperties.AutomationId="Cache128Item" Click="OnCacheClick" GroupName="Cache" Tag="128" Text="128 MB" />
+                                    <RadioMenuFlyoutItem x:Name="Cache256Item" AutomationProperties.AutomationId="Cache256Item" Click="OnCacheClick" GroupName="Cache" Tag="256" Text="256 MB" />
+                                </MenuFlyoutSubItem>
+                                <MenuFlyoutItem Click="OnOpenSettingsFolderClick" Text="打开配置文件夹" />
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                </StackPanel>
             </StackPanel>
 
             <StackPanel
@@ -176,18 +183,20 @@
                 HorizontalAlignment="Right"
                 VerticalAlignment="Center"
                 Orientation="Horizontal"
-                Spacing="6">
+                Spacing="8">
                 <TextBox
                     x:Name="PageBox"
-                    Width="64"
+                    Width="56"
+                    MinHeight="28"
                     AutomationProperties.AutomationId="PageBox"
                     AutomationProperties.Name="页码"
+                    CornerRadius="6"
                     KeyDown="OnPageBoxKeyDown"
                     ToolTipService.ToolTip="页码 (Ctrl+G)" />
                 <TextBlock
                     x:Name="PageCountText"
                     VerticalAlignment="Center"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    Foreground="{ThemeResource MacSubtleTextBrush}" />
             </StackPanel>
         </Grid>
 
@@ -199,23 +208,25 @@
 
             <Grid
                 x:Name="SidePane"
-                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                Background="{ThemeResource MacSurfaceBrush}"
                 Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <StackPanel Padding="8" Orientation="Horizontal" Spacing="4">
+                <StackPanel Padding="10,8" Orientation="Horizontal" Spacing="4">
                     <Button
                         AutomationProperties.AutomationId="OutlineTab"
                         Click="OnSideTabClick"
                         Content="大纲"
+                        Style="{StaticResource MacCompactButtonStyle}"
                         Tag="outline" />
                     <Button
                         AutomationProperties.AutomationId="ThumbsTab"
                         Click="OnSideTabClick"
                         Content="缩略图"
+                        Style="{StaticResource MacCompactButtonStyle}"
                         Tag="thumbs" />
                 </StackPanel>
 
@@ -245,7 +256,7 @@
                                 Background="White"
                                 BorderBrush="{Binding CardBorderBrush}"
                                 BorderThickness="{Binding CardBorderThickness}"
-                                CornerRadius="4">
+                                CornerRadius="6">
                                 <Image
                                     Width="88"
                                     AutomationProperties.Name="{Binding Label}"
@@ -286,15 +297,16 @@
                         <TextBlock FontSize="20" Text="打开或拖入 PDF 文件" />
                         <TextBlock
                             HorizontalAlignment="Center"
-                            Opacity="0.6"
+                            Foreground="{ThemeResource MacSubtleTextBrush}"
                             Text="分块硬件渲染 · 全文搜索 · 文本选择 · 大文档友好" />
-                        <Button Content="打开 PDF…" Click="OnOpenClick" />
+                        <Button Content="打开 PDF…" Click="OnOpenClick" Style="{StaticResource MacCompactButtonStyle}" />
                     </StackPanel>
                 </Grid>
             </Grid>
         </Grid>
 
-        <Border Grid.Row="3" Padding="10,5" Background="{ThemeResource LayerFillColorDefaultBrush}">
+        <!-- 状态栏不再画底色块，直接融进画布背景，只留淡灰文字。 -->
+        <Border Grid.Row="3" Padding="12,6">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -302,18 +314,18 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock
                     x:Name="StatusText"
-                    FontSize="12"
+                    FontSize="11"
                     AutomationProperties.AutomationId="StatusText"
                     AutomationProperties.LiveSetting="Polite"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Foreground="{ThemeResource MacSubtleTextBrush}"
                     Text="就绪"
                     TextTrimming="CharacterEllipsis" />
                 <TextBlock
                     x:Name="CacheText"
                     Grid.Column="1"
-                    FontSize="12"
+                    FontSize="11"
                     AutomationProperties.AutomationId="CacheText"
-                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    Foreground="{ThemeResource MacSubtleTextBrush}"
                     Text="" />
             </Grid>
         </Border>

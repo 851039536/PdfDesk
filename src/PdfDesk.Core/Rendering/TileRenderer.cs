@@ -18,6 +18,14 @@ public sealed class TileRenderer : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         document.EnsureOwnerThread();
 
+        lock (PdfiumGate.Sync)
+        {
+            return RenderLocked(document, request);
+        }
+    }
+
+    private TilePixels? RenderLocked(PdfDocument document, TileRequest request)
+    {
         int pageIndex = request.Key.PageIndex;
         if ((uint)pageIndex >= (uint)document.PageCount)
         {
@@ -56,6 +64,9 @@ public sealed class TileRenderer : IDisposable
         }
 
         var pixels = new TilePixels(width, height);
+        RenderTrace.Write(
+            $"tile page={pageIndex} prio={request.Priority} bucket={request.Key.ScaleBucket} scale={scale:F4} " +
+            $"full={fullWidth}x{fullHeight} tile=({left},{top}) clip={width}x{height} page=0x{page.ToInt64():X}");
         unsafe
         {
             fixed (byte* buffer = pixels.Buffer)
@@ -89,6 +100,7 @@ public sealed class TileRenderer : IDisposable
                         fullHeight,
                         userRotation,
                         PdfiumNative.RenderAnnot | PdfiumNative.RenderLimitedImageCache);
+                    RenderTrace.Write($"tile done page={pageIndex} clip={width}x{height}");
                 }
                 finally
                 {
@@ -102,6 +114,14 @@ public sealed class TileRenderer : IDisposable
 
     public TilePixels? RenderWholePage(PdfDocument document, int pageIndex, int widthPx, int heightPx)
     {
+        lock (PdfiumGate.Sync)
+        {
+            return RenderWholePageLocked(document, pageIndex, widthPx, heightPx);
+        }
+    }
+
+    private TilePixels? RenderWholePageLocked(PdfDocument document, int pageIndex, int widthPx, int heightPx)
+    {
         if ((uint)pageIndex >= (uint)document.PageCount)
         {
             return null;
@@ -114,6 +134,7 @@ public sealed class TileRenderer : IDisposable
         }
 
         var pixels = new TilePixels(widthPx, heightPx);
+        RenderTrace.Write($"whole page={pageIndex} size={widthPx}x{heightPx} page=0x{page.ToInt64():X}");
         unsafe
         {
             fixed (byte* buffer = pixels.Buffer)
