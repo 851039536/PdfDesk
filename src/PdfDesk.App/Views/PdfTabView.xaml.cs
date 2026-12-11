@@ -19,6 +19,8 @@ public sealed partial class PdfTabView : UserControl
     private string? _lastTranslationSource;
     private bool _lastTranslationFromPage;
     private bool _lastWasOcr;
+    private bool _bilingualMode;
+    private bool _lastWasBilingual;
     private bool _suppressResultSelection;
     private long _lastProgressTick;
 
@@ -37,7 +39,8 @@ public sealed partial class PdfTabView : UserControl
 
         TranslationView.CloseRequested += CloseTranslationPane;
         TranslationView.RetryRequested += () => _ = RetryTranslationAsync();
-        TranslationView.TranslatePageRequested += () => _ = TranslatePageAsync();
+        TranslationView.TranslatePageRequested += () =>
+            _ = (_bilingualMode ? TranslateBilingualPageAsync() : TranslatePageAsync());
     }
 
     public event Action? ViewStateChanged;
@@ -169,9 +172,113 @@ public sealed partial class PdfTabView : UserControl
     private void CloseTranslationPane()
     {
         _translationCts?.Cancel();
+        _bilingualMode = false;
         TranslationView.Visibility = Visibility.Collapsed;
         PaneColumn.Width = new GridLength(0);
         TranslationView.Clear();
+    }
+
+    /// <summary>双语对照开关：打开后按当前页整页翻译（左原文右译文），再按一次关闭。</summary>
+    public async Task ToggleBilingualAsync()
+    {
+        if (IsTranslationPaneOpen && _bilingualMode)
+        {
+            CloseTranslationPane();
+            return;
+        }
+
+        _bilingualMode = true;
+        _lastWasBilingual = true;
+        OpenTranslationPane();
+        TranslationView.SetEngine(_translation?.EngineLabelForSettings ?? "");
+        await TranslateBilingualPageAsync();
+    }
+
+    private async Task TranslateBilingualPageAsync()
+    {
+        if (_translation is null)
+        {
+            return;
+        }
+
+        _bilingualMode = true;
+        _lastWasBilingual = true;
+        _lastWasOcr = false;
+        OpenTranslationPane();
+        TranslationView.SetEngine(_translation.EngineLabelForSettings);
+
+        int page = ViewModel.CurrentPage;
+        string source = ViewModel.GetPageText(page);
+
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            TranslationView.BeginBilingual("", $"本页无文字层，先识别第 {page + 1} 页…");
+            try
+            {
+                OcrPageText ocr = await ViewModel.RecognizePageAsync(page, CancellationToken.None);
+                source = ocr.Text;
+            }
+            catch (Exception ex)
+            {
+                App.Log("bilingual ocr failed: " + ex);
+                TranslationView.ShowError("识别失败：" + ex.Message, "");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(source))
+            {
+                TranslationView.ShowError("本页没有可翻译的文字。", "");
+                return;
+            }
+        }
+
+        _translationCts?.Cancel();
+        _translationCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _translationCts = cts;
+
+        TranslationView.BeginBilingual(source, $"翻译第 {page + 1} 页…");
+
+        try
+        {
+            IReadOnlyList<string> chunks = PageTextChunker.Chunk(source, out bool truncated);
+            var progress = new Progress<int>(done =>
+                TranslationView.ShowStatus($"翻译中… {done}/{chunks.Count} 段"));
+            TranslationAttempt attempt = await _translation.TranslateChunksAsync(chunks, progress, cts.Token);
+
+            if (cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (attempt.RouteError is { } routeError)
+            {
+                await HandleRouteErrorAsync(routeError, "");
+                return;
+            }
+
+            TranslateResult result = attempt.Result!;
+            if (!result.Ok)
+            {
+                TranslationView.ShowError(result.Error ?? "翻译失败。", "");
+                return;
+            }
+
+            TranslationView.ShowBilingual(result.Text, result);
+            if (truncated)
+            {
+                TranslationView.ShowStatus("原文超过单次上限，已截断后翻译。");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 换页/关标签/新请求
+        }
+        catch (Exception ex)
+        {
+            App.Log("bilingual translate failed: " + ex);
+            TranslationView.ShowError("翻译失败：" + ex.Message, "");
+        }
     }
 
     /// <summary>翻译选中文本；没有选区时退化为翻译本页。</summary>
@@ -318,6 +425,12 @@ public sealed partial class PdfTabView : UserControl
 
     private async Task RetryTranslationAsync()
     {
+        if (_lastWasBilingual)
+        {
+            await TranslateBilingualPageAsync();
+            return;
+        }
+
         if (_lastWasOcr)
         {
             await RecognizePageAsync();
@@ -342,6 +455,8 @@ public sealed partial class PdfTabView : UserControl
         _lastTranslationSource = source;
         _lastTranslationFromPage = fromPage;
         _lastWasOcr = false;
+        _lastWasBilingual = false;
+        _bilingualMode = false;
         OpenTranslationPane();
         TranslationView.SetEngine(_translation.EngineLabelForSettings);
 

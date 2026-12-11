@@ -176,6 +176,14 @@
                         <SymbolIcon Symbol="Globe" />
                     </Button>
                     <Button
+                        AutomationProperties.AutomationId="BilingualButton"
+                        AutomationProperties.Name="双语对照"
+                        Click="OnBilingualClick"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="双语对照/整页翻译 (Ctrl+Shift+B)">
+                        <SymbolIcon Symbol="TwoPage" />
+                    </Button>
+                    <Button
                         AutomationProperties.AutomationId="OcrButton"
                         AutomationProperties.Name="识别当前页"
                         Click="OnOcrClick"

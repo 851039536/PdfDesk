@@ -65,6 +65,28 @@ internal static class Program
             return 0;
         }
 
+        if (args[0] == "--download-offline" && args.Length >= 2)
+        {
+            int lastPercent = -1;
+            var progress = new Progress<double>(value =>
+            {
+                int percent = (int)(value * 100);
+                if (percent / 10 != lastPercent / 10)
+                {
+                    lastPercent = percent;
+                    Console.WriteLine($"offline pack: {percent}%");
+                }
+            });
+
+            PdfDesk.Translation.OfflineTranslationManifest
+                .DownloadAsync(args[1], progress, CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+            Console.WriteLine("offline packs installed: " +
+                PdfDesk.Translation.OfflineTranslationManifest.IsFullyInstalled(args[1]));
+            return 0;
+        }
+
         if (args[0] == "--tile-bench" && args.Length >= 2)
         {
             int bucket = args.Length >= 3 && int.TryParse(args[2], out int parsedBucket) ? parsedBucket : 2048;

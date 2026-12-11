@@ -1,4 +1,4 @@
-﻿param(
+param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release'
 )
@@ -35,14 +35,26 @@ Copy-Item (Join-Path $buildDir 'PdfDesk.pri') $output -Force
 Copy-Item (Join-Path $base 'tools\register-file-association.ps1') $output -Force
 Copy-Item (Join-Path $base 'tools\register-file-association.bat') $output -Force
 
-# Windows App SDK drags in the ML stack (onnxruntime / DirectML) that PdfDesk never uses.
-# Dropping them takes the folder from 271 MB to 230 MB and the zip from 101 MB to ~66 MB;
-# verified with tools/smoke.ps1 (start, first draw, page render) on the trimmed folder.
-foreach ($unused in @('onnxruntime.dll', 'DirectML.dll')) {
-    $unusedPath = Join-Path $output $unused
-    if (Test-Path $unusedPath) {
-        Remove-Item $unusedPath -Force
-    }
+# Windows App SDK drags in DirectML, which PdfDesk never uses. Drop only that file.
+# onnxruntime.dll is now a real dependency (offline OPUS-MT translation): the Windows App SDK
+# may also ship a copy, so overwrite it with the exact Microsoft.ML.OnnxRuntime 1.32.0 native
+# engine and fail the build when that file is missing (a package that "starts but translates
+# with a missing entry point" is worse than a failed publish).
+$directMl = Join-Path $output 'DirectML.dll'
+if (Test-Path $directMl) { Remove-Item $directMl -Force }
+
+$nugetRoot = ((& dotnet nuget locals global-packages --list) | Out-String)
+$nugetRoot = ($nugetRoot -replace '(?m)^global-packages:\s*', '').Trim()
+$onnxSource = Join-Path $nugetRoot 'microsoft.ml.onnxruntime\1.32.0\runtimes\win-x64\native\onnxruntime.dll'
+if (-not (Test-Path $onnxSource)) {
+    throw "onnxruntime.dll not found at $onnxSource. Run restore or check the NuGet global packages folder."
+}
+
+Copy-Item $onnxSource (Join-Path $output 'onnxruntime.dll') -Force
+foreach ($required in @('onnxruntime.dll', 'PdfDesk.Ml.dll', 'Sdcb.SimdPaddleOCR.dll',
+                        'Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny.dll')) {
+    $path = Join-Path $output $required
+    if (-not (Test-Path $path)) { throw "publish output is missing $required (OCR/offline translation would fail)." }
 }
 
 # Packaged readme. The text lives in a separate UTF-8 file on purpose: Windows PowerShell

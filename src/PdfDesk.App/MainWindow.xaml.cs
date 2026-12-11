@@ -97,7 +97,22 @@ public sealed partial class MainWindow : Window
     private DocumentTabViewModel? ActiveDocument => ActiveView?.ViewModel;
 
     /// <summary>翻译服务按需创建：冷启动不读模型、不建引擎。</summary>
-    private TranslationService Translation => _translation ??= new TranslationService(_store);
+    private TranslationService Translation => _translation ??= CreateTranslation();
+
+    private TranslationService CreateTranslation()
+    {
+        var service = new TranslationService(_store);
+        try
+        {
+            service.SetOffline(new PdfDesk.Ml.Translation.OfflineTranslationService(service.OfflineRoot));
+        }
+        catch (Exception ex)
+        {
+            App.Log("offline translation init failed: " + ex);
+        }
+
+        return service;
+    }
 
     /// <summary>打开与重载共用的标签页装配：订阅状态回调，并把当前暗色阅读设置同步下去。</summary>
     private PdfTabView CreateTabView(DocumentTabViewModel viewModel)
@@ -625,6 +640,11 @@ public sealed partial class MainWindow : Window
         _ = ActiveView?.TranslateSelectionAsync();
     }
 
+    private void OnBilingualClick(object sender, RoutedEventArgs e)
+    {
+        _ = ActiveView?.ToggleBilingualAsync();
+    }
+
     private void OnOcrClick(object sender, RoutedEventArgs e)
     {
         _ = ActiveView?.RecognizePageAsync();
@@ -990,6 +1010,8 @@ public sealed partial class MainWindow : Window
         AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, ToggleDark);
         AddAccelerator(VirtualKey.T, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift,
             () => _ = ActiveView?.TranslateSelectionAsync());
+        AddAccelerator(VirtualKey.B, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift,
+            () => _ = ActiveView?.ToggleBilingualAsync());
         AddAccelerator(VirtualKey.O, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift,
             () => _ = ActiveView?.RecognizePageAsync());
         AddAccelerator(VirtualKey.R, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, ToggleDocumentOcr);

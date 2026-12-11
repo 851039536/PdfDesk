@@ -69,6 +69,28 @@
                             IsTextSelectionEnabled="True"
                             TextWrapping="Wrap" />
                     </Expander>
+                    <Grid
+                        x:Name="BilingualGrid"
+                        ColumnSpacing="10"
+                        Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Name="BilingualSourceText"
+                            AutomationProperties.AutomationId="BilingualSource"
+                            FontSize="12"
+                            IsTextSelectionEnabled="True"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            x:Name="BilingualTargetText"
+                            Grid.Column="1"
+                            AutomationProperties.AutomationId="BilingualTarget"
+                            FontSize="12"
+                            IsTextSelectionEnabled="True"
+                            TextWrapping="Wrap" />
+                    </Grid>
                     <TextBlock
                         x:Name="ResultText"
                         AutomationProperties.AutomationId="TranslationText"

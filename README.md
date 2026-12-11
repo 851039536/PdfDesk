@@ -20,10 +20,34 @@ Windows 高性能 PDF 阅读器：.NET 10 + WinUI 3 + PDFium + Win2D。
 - 密码 PDF、启动日志、异常日志、崩溃后自动重启并续读最近文件
 - 非嵌入中文字体验证（SimSun fallback）
 - 加密 PDF 已验证：缺失/错误密码提示，正确密码打开并渲染
+- **划词翻译**（Ctrl+Shift+T）：选中文字翻译到右侧译文栏，无选区时翻译本页；支持 DeepSeek 官方端点、任意 OpenAI 兼容本机地址（Ollama / LM Studio）与离线 OPUS-MT 中↔英模型；首次云端翻译需明确同意，API Key 用 DPAPI 加密
+- **扫描件识别**（Ctrl+Shift+O 当前页 / Ctrl+Shift+R 全文）：内置 PaddleOCR Tiny（约 6 MB，完全离线），可选下载 Medium 高精度包；识别结果可复制/翻译，并纳入 Ctrl+F 搜索（重启后仍可搜）
+- **双语对照**（Ctrl+Shift+B）：整页左原文右译文，按页翻译并缓存，支持扫描页（先识别再翻译）
 
-不做（v1）：注释编辑/表单/签名、打印、arm64 发布、OCR。
+不做（v1）：注释编辑/表单/签名、打印、arm64 发布。
 
 搜索单次最多返回 5000 条（每页 200 条），到达上限时状态栏会标「结果已截断」。
+
+## 翻译与识别
+
+- **划词翻译**：Ctrl+Shift+T（或工具栏「翻译」）→ 右侧译文栏；没有选区时翻译本页。
+  目标语言默认「自动」（中文→English / 英文→简体中文），可固定为其他语言。
+- **翻译通道**（设置 →「翻译与识别…」）：
+  - 云端：DeepSeek 官方端点（`deepseek-flash`），首次使用需勾选同意；只发送文字，
+    不上传 PDF/图片/文件名；思考模式显式关闭。
+  - 本机：任意 OpenAI 兼容地址（Ollama / LM Studio），不需要 Key，文字不出本机。
+  - 离线：OPUS-MT 中↔英 int8 模型（约 345 MB，按需下载到 `models\translate`）；
+    开启后**绝不回退云端**，包缺失会明确报错。
+  - API Key 用 Windows DPAPI（当前账户）加密保存；接口地址非法时不会静默回退官方端点。
+- **识别**：Ctrl+Shift+O 当前页 / Ctrl+Shift+R 全文（再按一次取消）。默认 Tiny 模型内嵌在
+  程序集里（约 6 MB）；Medium（约 96 MB 下载、139 MB 解压）在设置里下载或从本地 zip 导入。
+  识别在独立线程 + 独立 PDFium 文档上运行，按 150/200/300 DPI 栅格化，结果只保留文本与行框。
+- **扫描件搜索**：识别结果按文件 (length, mtime) 缓存到 `%LOCALAPPDATA%\PdfDesk\ocr\`，
+  Ctrl+F 会命中扫描页并跳到命中行（画布上绿色高亮）；换文件/换模型/换 DPI 自动失效。
+- **双语对照**：Ctrl+Shift+B，整页左原文右译文；扫描页会先识别再翻译，每页一次请求并缓存。
+- 发布包不包含 Medium/OPUS 模型；实测 zip 85 → 106 MB、解压 231 → 284 MB（Tiny 模型 + ONNX 原生库 + 引擎程序集）。
+
+
 
 ## 构建与运行
 
@@ -88,6 +112,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\register-file-associat
 - `tools/reload-verify.ps1`：打开 2 页 PDF 后在磁盘上换成 3 页版本，验证「文件已变更」提示、点击重新加载后页码变 3。
 - `tools/autoscroll-verify.ps1`：拖选到视口底边并保持，验证边缘自动滚动把选区延伸到第 2 页。
 - `tools/password-verify.ps1`：加密 PDF 密码框（错误密码保持弹窗、正确密码打开）。
+- `tools/translate-verify.ps1`：本地 HTTP stub + UIA 验证划词/本页翻译、译文栏与「同文不再请求」缓存。
+- `tools/ocr-verify.ps1`：`--make-scan` 生成图片型 PDF，验证当前页识别、译文栏文本与二次点击命中缓存。
+- `tools/scan-search-verify.ps1`：识别全文 → 搜索扫描页文字 → 重启后仍能搜到（落盘缓存）。
+- `tools/offline-verify.ps1`：下载/复用 OPUS-MT 离线包（约 345 MB）后验证离线翻译（可 `-SkipDownload`）。
 - `tools/picker-verify.ps1`：Ctrl+O 文件选择框，前台化后输入路径并打开为新标签。
 - `tools/publish.ps1`：自包含发布 + 精简 + 包内说明 + zip。
 - `tools/package.ps1`：一键打包（构建/测试/发布/版本化 zip + sha256/冒烟），配套根目录 `package.cmd`。
@@ -101,6 +129,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\register-file-associat
 dotnet run --project tools/PdfDesk.Bench -- --make-sample samples/sample.pdf
 dotnet run --project tools/PdfDesk.Bench -- --make-large samples/large-2000.pdf 2000
 dotnet run --project tools/PdfDesk.Bench -- --make-vector samples/vector-4000.pdf 4000
+dotnet run --project tools/PdfDesk.Bench -- --make-scan samples/scan-1page.pdf
+```
+
+识别/离线翻译相关的辅助命令：
+
+```bash
+# 生成 Medium OCR 模型包（约 96 MB zip；同时刷新 src/PdfDesk.Ml/Ocr/MediumPackManifest.g.cs）
+dotnet run --project tools/PdfDesk.MlExport -- . dist\ocr-medium
+
+# 下载 OPUS-MT 离线翻译包（约 345 MB，两个方向）
+dotnet run --project tools/PdfDesk.Bench -- --download-offline "%LOCALAPPDATA%\PdfDesk\models\translate"
+
+# 查看某 PDF 的页数/文字层字符数/100 DPI 渲染的非白像素（排障用）
+dotnet run --project tools/PdfDesk.Bench -- --probe samples/sample.pdf
 ```
 
 渲染路线对比（逐瓦片 vs 整页+切块）：
@@ -150,3 +192,7 @@ WinUI 3 (TabView / CommandBar / 侧栏)
 - 拖放已用真实 Explorer 拖拽验证（标签 1→2，`drop received/open` 日志）。
 - 高倍缩放或旋转后页面宽于视口时可水平滚动，但不会自动适配；可用“适应宽度”。
 - 缩略图为按需渲染，超大文档首次打开侧栏会有加载过程。
+- 扫描页文字在右栏中复制/翻译/搜索；画布上暂不支持对 OCR 文字拖选（原生文字层不受影响）。
+- 双栏排版的扫描件，OCR 按行聚类可能把左右栏交错，翻译顺序会受影响。
+- 首次识别会加载 Tiny 引擎（约数百毫秒）；空闲 5 分钟后自动释放，也可在设置里手动释放。
+- Medium 模型包默认从发布资产下载；仓库不是公开可匿名下载时，请在设置里换地址或从本地 zip 导入。

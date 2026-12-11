@@ -11,10 +11,15 @@ namespace PdfDesk.App.Controls;
 /// </summary>
 public sealed partial class TranslationPane : UserControl
 {
+    private bool _bilingual;
+
     public TranslationPane()
     {
         InitializeComponent();
     }
+
+    /// <summary>当前是否为双语两栏模式</summary>
+    public bool IsBilingual => _bilingual;
 
     /// <summary>用户点击「关闭」</summary>
     public event Action? CloseRequested;
@@ -38,6 +43,7 @@ public sealed partial class TranslationPane : UserControl
     /// <summary>开始一次请求：显示原文与「翻译中…」，清空旧译文</summary>
     public void BeginBusy(string source, string status = "翻译中…")
     {
+        ExitBilingual();
         SourceText.Text = source;
         SourceExpander.IsExpanded = source.Length <= 240;
         ResultText.Text = "";
@@ -49,9 +55,71 @@ public sealed partial class TranslationPane : UserControl
         TranslatePageButton.IsEnabled = false;
     }
 
+    /// <summary>双语模式：左原文右译文，整页一次请求。</summary>
+    public void BeginBilingual(string source, string status)
+    {
+        _bilingual = true;
+        BilingualGrid.Visibility = Visibility.Visible;
+        SourceExpander.Visibility = Visibility.Collapsed;
+        ResultText.Visibility = Visibility.Collapsed;
+        BilingualSourceText.Text = source;
+        BilingualTargetText.Text = "";
+        SourceText.Text = "";
+        MetaText.Text = "";
+        StatusText.Text = status;
+        BusyBar.Visibility = Visibility.Visible;
+        CopyButton.IsEnabled = false;
+        RetryButton.IsEnabled = false;
+        TranslatePageButton.IsEnabled = false;
+    }
+
+    public void ShowBilingual(string translated, TranslateResult result)
+    {
+        BusyBar.Visibility = Visibility.Collapsed;
+        BilingualTargetText.Text = translated;
+        CopyButton.IsEnabled = translated.Length > 0;
+        RetryButton.IsEnabled = true;
+        TranslatePageButton.IsEnabled = true;
+
+        var notes = new List<string>();
+        if (!string.IsNullOrWhiteSpace(result.EngineName))
+        {
+            notes.Add(result.EngineName);
+        }
+
+        if (result.PromptTokens + result.CompletionTokens > 0)
+        {
+            notes.Add($"tokens {result.PromptTokens}+{result.CompletionTokens}");
+        }
+
+        if (result.Truncated)
+        {
+            notes.Add("译文可能被输出上限截断");
+        }
+
+        MetaText.Text = string.Join(" · ", notes);
+        StatusText.Text = result.Echo ? "未得到目标语言译文" : "";
+    }
+
+    public void ExitBilingual()
+    {
+        if (!_bilingual)
+        {
+            return;
+        }
+
+        _bilingual = false;
+        BilingualGrid.Visibility = Visibility.Collapsed;
+        SourceExpander.Visibility = Visibility.Visible;
+        ResultText.Visibility = Visibility.Visible;
+        BilingualSourceText.Text = "";
+        BilingualTargetText.Text = "";
+    }
+
     /// <summary>展示成功结果；截断/疑似原文要如实标注，不能当成好译文</summary>
     public void ShowResult(TranslateResult result, string source)
     {
+        ExitBilingual();
         BusyBar.Visibility = Visibility.Collapsed;
         SourceText.Text = source;
         SourceExpander.IsExpanded = false;
@@ -88,6 +156,7 @@ public sealed partial class TranslationPane : UserControl
     /// <summary>展示识别结果：可复制、可翻译本页；空结果明确提示换清晰度/模型</summary>
     public void ShowOcr(OcrPageText page, string engine)
     {
+        ExitBilingual();
         BusyBar.Visibility = Visibility.Collapsed;
         SourceExpander.IsExpanded = false;
         SourceText.Text = "";
@@ -109,6 +178,7 @@ public sealed partial class TranslationPane : UserControl
     /// <summary>错误态：保留原文，清空译文，允许重试</summary>
     public void ShowError(string message, string source)
     {
+        ExitBilingual();
         BusyBar.Visibility = Visibility.Collapsed;
         SourceText.Text = source;
         ResultText.Text = "";
@@ -132,6 +202,7 @@ public sealed partial class TranslationPane : UserControl
 
     public void Clear()
     {
+        ExitBilingual();
         BusyBar.Visibility = Visibility.Collapsed;
         SourceText.Text = "";
         ResultText.Text = "";
@@ -145,7 +216,7 @@ public sealed partial class TranslationPane : UserControl
 
     private void OnCopyClick(object sender, RoutedEventArgs e)
     {
-        string text = ResultText.Text;
+        string text = _bilingual ? BilingualTargetText.Text : ResultText.Text;
         if (string.IsNullOrEmpty(text))
         {
             return;

@@ -33,6 +33,16 @@ dotnet test tests/PdfDesk.Integration.Tests/PdfDesk.Integration.Tests.csproj
 - **程序图标**：唯一来源是 `src/PdfDesk.App/Assets/AppIcon.ico`（由 `tools/make-icon.py` 生成，默认 `fold-bare` = 透明背景白纸+红折角），csproj 的 `ApplicationIcon` 管 exe 资源、`MainWindow.ApplyWindowIcon` 管标题栏/任务栏；改图标后要重新 publish，并用资源查看确认 exe 里 `RT_GROUP_ICON` 已更新。透明图标**不要加描边/底板**（用户明确否掉过），浅色背景靠淡投影区分，20 px 以下不投影以免缩放后变成灰边。
 - **加速键提示**：快捷键统一注册在 `RootLayout.KeyboardAccelerators`，该 Grid 铺满窗口，WinUI 会把「Ctrl+O」这类提示画在鼠标处、且文件对话框关闭后会卡住不消失。根 Grid 必须保持 `KeyboardAcceleratorPlacementMode="Hidden"`；快捷键说明只写在按钮自己的 `ToolTipService.ToolTip` 里。
 - **初始打开弹框**：窗口刚激活时 `XamlRoot` 可能为空；弹 ContentDialog 前必须 `await EnsureXamlRootAsync()`（密码框、错误提示都走这里）。
+- **OCR 线程**：识别必须走每标签一个的 `OcrPageWorker`（独立线程 + 独立 `PdfDocument` + `TileRenderer.RenderWholePage`），
+  推理在 `PdfiumGate` 锁外；不要复用唯一渲染 worker，不要把文档句柄跨线程传。识别只按页面自身 `/Rotate` 渲染，
+  行框逆映射回用户空间后再交给 `PageTransform`。
+- **翻译隐私**：只发送文字；离线模式绝不回退云端；接口地址非法绝不回退官方端点；官方端点必须先取得同意；
+  原文/译文不得写进 `startup.log`；API Key 只能以 DPAPI 密文落盘。
+- **ONNX 发布**：离线翻译依赖 `Microsoft.ML.OnnxRuntime` 1.32.0 的原生 `onnxruntime.dll`；`publish.ps1` 必须保留并覆盖成该版本，
+  并校验 `PdfDesk.Ml.dll`/Sdcb 程序集存在。不要恢复「删掉 onnxruntime.dll」的旧逻辑。
+- **OCR 缓存上限**：每文档 JSON 缓存上限 64 MB、最多 50 个文档；键含文件 (length, mtime)、引擎、DPI、schema，
+  任何一项变化都要失效。新增缓存同样必须给上限。
+
 
 ## 发布
 

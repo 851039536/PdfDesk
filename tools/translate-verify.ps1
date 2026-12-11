@@ -1,6 +1,7 @@
 param(
     [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Debug'
+    [string]$Configuration = 'Debug',
+    [string]$ExePath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -8,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 # Shared Win32/UIA/screenshot helpers.
 . (Join-Path $PSScriptRoot 'verify-common.ps1')
 $base = Split-Path -Parent $PSScriptRoot
-$exe = "$base\src\PdfDesk.App\bin\$Configuration\net10.0-windows10.0.19041.0\win-x64\PdfDesk.exe"
+$exe = if ($ExePath) { $ExePath } else { "$base\src\PdfDesk.App\bin\$Configuration\net10.0-windows10.0.19041.0\win-x64\PdfDesk.exe" }
 $sample = "$base\samples\sample.pdf"
 
 $settingsPath = Join-Path $env:LOCALAPPDATA 'PdfDesk\settings.json'

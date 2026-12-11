@@ -15,6 +15,9 @@
     <PackageReference Include="Sdcb.SimdPaddleOCR" Version="3.0.0" />
     <!-- Tiny 模型（约 6 MB，内嵌资源）；1.0.1 修了字典里的全角空格 -->
     <PackageReference Include="Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny" Version="1.0.1" />
+    <!-- 离线翻译（OPUS-MT int8）：ONNX 推理 + SentencePiece 分词 -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <PackageReference Include="Microsoft.ML.Tokenizers" Version="3.0.0" />
   </ItemGroup>
 
   <ItemGroup>

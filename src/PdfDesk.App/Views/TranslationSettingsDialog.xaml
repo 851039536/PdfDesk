@@ -142,6 +142,56 @@
                 FontSize="11"
                 Foreground="{ThemeResource MacSubtleTextBrush}"
                 TextWrapping="Wrap" />
+
+            <TextBlock
+                FontSize="12"
+                FontWeight="SemiBold"
+                Margin="0,6,0,0"
+                Text="Medium 模型包" />
+
+            <TextBlock
+                x:Name="MediumStatusText"
+                FontSize="11"
+                Foreground="{ThemeResource MacSubtleTextBrush}"
+                TextWrapping="Wrap" />
+
+            <TextBox
+                x:Name="MediumUrlBox"
+                Header="下载地址"
+                PlaceholderText="留空使用内置发布地址；私有仓库可换成自己的地址" />
+
+            <ProgressBar
+                x:Name="MediumProgress"
+                Height="4"
+                Maximum="100"
+                Visibility="Collapsed" />
+
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <Button
+                    x:Name="DownloadMediumButton"
+                    AutomationProperties.AutomationId="DownloadMediumButton"
+                    Click="OnDownloadMediumClick"
+                    Content="下载 Medium"
+                    Style="{StaticResource MacCompactButtonStyle}" />
+                <Button
+                    x:Name="DeleteMediumButton"
+                    AutomationProperties.AutomationId="DeleteMediumButton"
+                    Click="OnDeleteMediumClick"
+                    Content="删除 Medium"
+                    Style="{StaticResource MacCompactButtonStyle}" />
+            </StackPanel>
+
+            <TextBox
+                x:Name="MediumImportBox"
+                Header="本地模型包 zip 路径（离线导入）"
+                PlaceholderText="例如 D:\downloads\PdfDesk-ocr-medium-v1.zip" />
+
+            <Button
+                x:Name="ImportMediumButton"
+                AutomationProperties.AutomationId="ImportMediumButton"
+                Click="OnImportMediumClick"
+                Content="从本地 zip 导入"
+                Style="{StaticResource MacCompactButtonStyle}" />
         </StackPanel>
     </ScrollViewer>
 </ContentDialog>

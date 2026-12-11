@@ -15,6 +15,7 @@ public sealed partial class TranslationSettingsDialog : ContentDialog
 {
     private readonly TranslationService _service;
     private CancellationTokenSource? _downloadCts;
+    private CancellationTokenSource? _mediumCts;
 
     public TranslationSettingsDialog(TranslationService service)
     {
@@ -22,7 +23,11 @@ public sealed partial class TranslationSettingsDialog : ContentDialog
         InitializeComponent();
         LoadFromSettings();
         PrimaryButtonClick += OnSaveClick;
-        Closed += (_, _) => _downloadCts?.Cancel();
+        Closed += (_, _) =>
+        {
+            _downloadCts?.Cancel();
+            _mediumCts?.Cancel();
+        };
     }
 
     private void LoadFromSettings()
@@ -50,6 +55,18 @@ public sealed partial class TranslationSettingsDialog : ContentDialog
 
         UpdateOfflineStatus();
         UpdateOcrStatus();
+        MediumUrlBox.Text = raw.OcrMediumPackUrl;
+        UpdateMediumStatus();
+    }
+
+    private void UpdateMediumStatus()
+    {
+        bool installed = OcrModelPack.IsInstalled;
+        MediumStatusText.Text = installed
+            ? "Medium 模型已安装（约 139 MB），切到「高精度」后下次识别生效。"
+            : "Medium 模型未安装：下载约 96 MB 的模型包，或从本地 zip 导入。";
+        DownloadMediumButton.IsEnabled = !installed;
+        DeleteMediumButton.IsEnabled = installed;
     }
 
     private void UpdateOcrStatus()
@@ -147,7 +164,88 @@ public sealed partial class TranslationSettingsDialog : ContentDialog
             settings.OcrDpi = dpi;
             settings.OcrPromptOnScan = OcrPromptBox.IsChecked == true;
             settings.OcrSkipTextPages = OcrSkipTextBox.IsChecked == true;
+            settings.OcrMediumPackUrl = MediumUrlBox.Text.Trim();
         });
+    }
+
+    private async void OnDownloadMediumClick(object sender, RoutedEventArgs e)
+    {
+        if (_mediumCts is not null)
+        {
+            return;
+        }
+
+        _mediumCts = new CancellationTokenSource();
+        CancellationToken token = _mediumCts.Token;
+        DownloadMediumButton.IsEnabled = false;
+        DeleteMediumButton.IsEnabled = false;
+        ImportMediumButton.IsEnabled = false;
+        MediumProgress.Visibility = Visibility.Visible;
+        ErrorText.Visibility = Visibility.Collapsed;
+
+        var progress = new Progress<double>(value =>
+        {
+            MediumProgress.Value = value * 100;
+            MediumStatusText.Text = $"下载中… {value:P0}（约 96 MB）";
+        });
+
+        try
+        {
+            await OcrModelPack.DownloadAsync(MediumUrlBox.Text.Trim(), progress, token);
+            MediumStatusText.Text = "下载并校验完成。";
+        }
+        catch (OperationCanceledException)
+        {
+            MediumStatusText.Text = "下载已取消。";
+        }
+        catch (Exception ex)
+        {
+            App.Log("medium pack download failed: " + ex);
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            _mediumCts.Dispose();
+            _mediumCts = null;
+            MediumProgress.Visibility = Visibility.Collapsed;
+            ImportMediumButton.IsEnabled = true;
+            OcrEngine.Shared.Release();
+            UpdateMediumStatus();
+            UpdateOcrStatus();
+        }
+    }
+
+    private void OnImportMediumClick(object sender, RoutedEventArgs e)
+    {
+        string path = MediumImportBox.Text.Trim();
+        if (path.Length == 0)
+        {
+            ShowError("请填写本地模型包 zip 的完整路径。");
+            return;
+        }
+
+        ErrorText.Visibility = Visibility.Collapsed;
+        try
+        {
+            OcrModelPack.InstallFromZip(path);
+            OcrEngine.Shared.Release();
+            MediumImportBox.Text = "";
+            UpdateMediumStatus();
+            UpdateOcrStatus();
+        }
+        catch (Exception ex)
+        {
+            App.Log("medium pack import failed: " + ex);
+            ShowError(ex.Message);
+        }
+    }
+
+    private void OnDeleteMediumClick(object sender, RoutedEventArgs e)
+    {
+        OcrEngine.Shared.Release();
+        OcrModelPack.Delete();
+        UpdateMediumStatus();
+        UpdateOcrStatus();
     }
 
     private async void OnDownloadOfflineClick(object sender, RoutedEventArgs e)

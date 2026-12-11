@@ -8,9 +8,9 @@
     <AssemblyName>PdfDesk</AssemblyName>
     <Product>PdfDesk</Product>
     <Description>Windows PDF 阅读器（WinUI 3 + PDFium + Win2D）</Description>
-    <Version>1.1.0</Version>
-    <FileVersion>1.1.0.0</FileVersion>
-    <InformationalVersion>1.1.0 (reading-ux batch)</InformationalVersion>
+    <Version>1.2.0</Version>
+    <FileVersion>1.2.0.0</FileVersion>
+    <InformationalVersion>1.2.0 (translation + OCR)</InformationalVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <Platforms>x64</Platforms>

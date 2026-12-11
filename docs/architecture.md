@@ -105,6 +105,41 @@ PDFium 官方只保证“并行处理多个文档”，不保证多线程共享�
 - **跨显示器 DPI 变化不会触发 `SizeChanged`**（DIP 尺寸不变），但 Win2D 会按新 Dpi 重绘。`PdfCanvasHost.TrackDpi` 在 `OnDraw` 里比较 Dpi，变化时先 `DisposeGpuResources` 再 `RequestTiles`；去掉这段会让页面在换屏后整页空白直到用户滚动。
 - 低清占位与瓦片共用同一个 `TileCache`：占位键的桶比例极小，小页时可能与真实瓦片键重合（此时像素本就相同），因此不需要第二个缓存；占位随可见页剪枝，切页即释放 GPU 位图。
 
+## 翻译
+
+- 入口：选中文字（`PdfCanvasHost.GetSelectionText`）→ `PdfTabView.TranslateAsync`；无选区时取当前页文字层（`DocumentTabViewModel.GetPageText`）。
+- 路由：`PdfDesk.Core/Translation/TranslationRouter` 是唯一决策点，三条隐私规则必须保持：
+  离线模式**绝不回退云端**；官方端点需要用户明确同意；接口地址非法时**不回退**官方端点。
+- 云端：OpenAI 兼容，默认 `deepseek-flash`；只上传文字，不传 PDF/图片/文件名；思考模式仅对官方端点下发 `thinking: disabled`；
+  8000 字截断、echo 检测后强调指令重发一次、429/503 退避重试一次。
+- 本机：任意 http(s) 地址（Ollama / LM Studio），不需要 Key，按「不出网」对待。
+- 离线：`PdfDesk.Ml/Translation` 的 OPUS-MT（encoder + decoder + decoder_with_past 三 session，按方向缓存约 170 MB/方向）；
+  `MarianText.SplitSentences` 先切句，`VocabBridge` 负责 spm id ↔ vocab.json id；引擎加载必须在后台线程。
+- Key：`SecretStore` 用 DPAPI（entropy `PdfDesk.Translate.v1`）加密后写入 settings.json；解密失败只能重新输入，绝不回退明文。
+- 缓存：`TranslationService` 内存 LRU（200 条），key = 引擎 + 地址 + 模型 + 目标语言 + 原文 SHA256；同文第二次不发请求。
+
+## 识别与 OCR 搜索
+
+- 引擎：`PdfDesk.Ml/Ocr/OcrEngine` 进程内单例，Sdcb.SimdPaddleOCR 3.0（PP-OCRv6）。Tiny 模型内嵌（约 6 MB）；
+  Medium 从 `%LOCALAPPDATA%\PdfDesk\models\ocr\medium`（4 个文件）加载，由 `OcrModelPack` 下载/导入并校验 SHA256。
+- 线程：每个标签一个 `OcrPageWorker`，自己 `PdfDocument.Open` + `TileRenderer.RenderWholePage`（均在 `PdfiumGate` 内），
+  **推理在锁外**；不要复用渲染 worker（会拖慢翻页），也不要把文档句柄跨线程传。
+- 坐标：只按页面自身 `/Rotate` 渲染（`userRotation = 0`），行框先除缩放再按 0/90/180/270 逆映射回**用户空间**；
+  之后缩放/旋转都用现有 `PageTransform`，不需要重新识别。
+- 缓存：`OcrStore` 每文档一个 JSON（`ocr\<sha256(path|length|mtime|pageCount|engine|dpi)>.json`），
+  原子写、每 10 页落盘、目录上限 64 MB/50 文档；文件变化/换模型/换 DPI 自动失效。
+- 搜索：`SearchAsync` 先搜文字层；页面文字层为空时再搜 OCR 缓存，`SearchHit` 带 `Source=Ocr` 与行号，
+  `PdfCanvasHost.SetOcrHighlight` 用绿色画出命中行。
+- 整篇识别：按页串行、跳过已有文字层与已识别页；可取消，已识别的页保留；再次点「识别全文」是取消。
+- 打开疑似扫描件（第 1 页无文字层）时弹 `ScanBar`，只提示一次/标签。
+
+## ONNX 与发布
+
+- `Microsoft.ML.OnnxRuntime` 1.32.0 的原生 `onnxruntime.dll`（约 20 MB）是离线翻译的硬依赖。
+- `tools/publish.ps1` 只删 Windows App SDK 带的 `DirectML.dll`；发布后用 NuGet 缓存里的 1.32.0 原生库**覆盖**输出，
+  并校验 `onnxruntime.dll`、`PdfDesk.Ml.dll`、`Sdcb.SimdPaddleOCR.dll`、Tiny 模型程序集都存在，缺一个就失败。
+- 不要退回「删掉 onnxruntime.dll」的旧逻辑：离线翻译会在运行时抛入口点缺失。
+
 ## 发布打包
 
 - `tools/publish.ps1`：Release 自包含发布 + zip。

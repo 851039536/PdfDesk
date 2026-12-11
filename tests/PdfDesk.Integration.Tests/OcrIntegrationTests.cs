@@ -1,3 +1,4 @@
+using PdfDesk.Ml;
 using PdfDesk.Ml.Ocr;
 using PdfDesk.Ocr;
 using PdfDesk.Pdf;
@@ -50,5 +51,63 @@ public sealed class OcrIntegrationTests
         Assert.Equal(100, box.Bottom, 3);
         Assert.Equal(260, box.Right, 3);
         Assert.Equal(300, box.Top, 3);
+    }
+
+    [Fact]
+    public void MediumPackInstallsFromExportedZipWhenPresent()
+    {
+        string? repo = FindRepoRoot();
+        string zip = repo is null
+            ? ""
+            : Path.Combine(repo, "dist", "PdfDesk-ocr-medium-v1.zip");
+        if (!File.Exists(zip))
+        {
+            return; // 可选产物：没有导出过 Medium 包时跳过
+        }
+
+        string previous = OcrMediaPaths.Root;
+        string root = Path.Combine(Path.GetTempPath(), "pdfdesk-medium-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            OcrMediaPaths.Root = root;
+            OcrModelPack.InstallFromZip(zip);
+
+            Assert.True(OcrModelPack.IsInstalled);
+            foreach (MediumPackFile file in MediumPackManifest.Files)
+            {
+                Assert.True(File.Exists(Path.Combine(OcrModelPack.Directory, file.Name)));
+            }
+        }
+        finally
+        {
+            OcrMediaPaths.Root = previous;
+            try
+            {
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, recursive: true);
+                }
+            }
+            catch
+            {
+                // 临时目录清理失败不影响结论
+            }
+        }
+    }
+
+    private static string? FindRepoRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "PdfDesk.slnx")))
+            {
+                return directory.FullName;
+            }
+
+            directory = directory.Parent;
+        }
+
+        return null;
     }
 }
