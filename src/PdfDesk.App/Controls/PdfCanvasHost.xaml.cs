@@ -73,6 +73,8 @@ public sealed partial class PdfCanvasHost : UserControl
     private PdfLink? _hoverLink;
     private double? _pendingScrollOffset;
     private int _pendingPage = -1;
+    private double? _pendingViewOffset;
+    private bool _pendingViewAnimated;
     private double _lastDpi;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _restoreTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _saveTimer;
@@ -220,12 +222,32 @@ public sealed partial class PdfCanvasHost : UserControl
             return false;
         }
 
-        if (_pendingScrollOffset is null && _pendingPage < 0)
+        bool waiting = false;
+        UpdateSpacer();
+
+        // Zoom/rotation and link jumps compute their target from the new layout, which is
+        // taller/shorter than the extent the ScrollViewer still reports for a few frames.
+        // ChangeView clamps to the current extent, so apply those targets here once the
+        // layout has produced enough scrollable height (same guard as restoring a position).
+        if (_pendingViewOffset is double viewOffset)
         {
-            return true;
+            if (viewOffset > 0.5 && Scroller.ScrollableHeight + 1 < viewOffset)
+            {
+                waiting = true;
+            }
+            else
+            {
+                StopWheelAnimation();
+                Scroller.ChangeView(null, viewOffset, null, disableAnimation: !_pendingViewAnimated);
+                _pendingViewOffset = null;
+            }
         }
 
-        UpdateSpacer();
+        if (_pendingScrollOffset is null && _pendingPage < 0)
+        {
+            return !waiting;
+        }
+
         double offset = _pendingScrollOffset is > 0
             ? _pendingScrollOffset.Value
             : Math.Max(0, _viewModel.Layout.GetPageRect(Math.Clamp(_pendingPage, 0, _viewModel.PageCount - 1)).Top - 8);
@@ -241,7 +263,28 @@ public sealed partial class PdfCanvasHost : UserControl
         Scroller.ChangeView(null, offset, null, disableAnimation: true);
         _pendingScrollOffset = null;
         _pendingPage = -1;
-        return true;
+        return !waiting;
+    }
+
+    /// <summary>
+    /// Applies a vertical offset once the ScrollViewer's extent can hold it. Changing the
+    /// extent (zoom, rotation) is asynchronous; calling <see cref="ScrollViewer.ChangeView"/>
+    /// in the same turn clamps the offset to the old extent and silently drops the user
+    /// several pages away from where they were reading.
+    /// </summary>
+    private void ChangeOffsetWhenReady(double offset, bool animated)
+    {
+        if (offset > 0.5 && Scroller.ScrollableHeight + 1 < offset)
+        {
+            StopWheelAnimation();
+            _pendingViewOffset = offset;
+            _pendingViewAnimated = animated;
+            EnsureRestoreTimer();
+            return;
+        }
+
+        StopWheelAnimation();
+        Scroller.ChangeView(null, offset, null, disableAnimation: !animated);
     }
 
     public void SetDark(bool dark)
@@ -261,7 +304,7 @@ public sealed partial class PdfCanvasHost : UserControl
     /// Scrolls so a page is visible. <paramref name="offsetInPageDip"/> positions a
     /// specific line (search hit) a third of the way down instead of at the page top.
     /// </summary>
-    public void ScrollToPage(int pageIndex, double offsetInPageDip = 0)
+    public void ScrollToPage(int pageIndex, double offsetInPageDip = 0, bool animated = true)
     {
         if (_viewModel is null || _viewModel.PageCount == 0)
         {
@@ -274,7 +317,7 @@ public sealed partial class PdfCanvasHost : UserControl
             ? Math.Max(0, rect.Top + offsetInPageDip - Math.Min(Canvas.ActualHeight * 0.3, 160))
             : Math.Max(0, rect.Top - 8);
         StopWheelAnimation();
-        Scroller.ChangeView(null, target, null, disableAnimation: false);
+        ChangeOffsetWhenReady(target, animated);
         _viewModel.SetCurrentPage(pageIndex);
         RequestTiles();
         Canvas.Invalidate();
@@ -299,8 +342,8 @@ public sealed partial class PdfCanvasHost : UserControl
             return;
         }
 
-        PdfPageInfo page = _viewModel.Document.Pages[Math.Clamp(_viewModel.CurrentPage, 0, _viewModel.PageCount - 1)];
-        ApplyZoomAtCenter(ZoomMath.FitWidth(Canvas.ActualWidth, page.DisplayWidthPoints));
+        (double width, _) = GetCurrentPageDisplaySize();
+        ApplyZoomAtCenter(ZoomMath.FitWidth(Canvas.ActualWidth, width));
     }
 
     public void FitPage()
@@ -310,8 +353,21 @@ public sealed partial class PdfCanvasHost : UserControl
             return;
         }
 
-        PdfPageInfo page = _viewModel.Document.Pages[Math.Clamp(_viewModel.CurrentPage, 0, _viewModel.PageCount - 1)];
-        ApplyZoomAtCenter(ZoomMath.FitPage(Canvas.ActualWidth, Canvas.ActualHeight, page.DisplayWidthPoints, page.DisplayHeightPoints));
+        (double width, double height) = GetCurrentPageDisplaySize();
+        ApplyZoomAtCenter(ZoomMath.FitPage(Canvas.ActualWidth, Canvas.ActualHeight, width, height));
+    }
+
+    /// <summary>
+    /// Display size of the current page including the user's extra rotation: a page
+    /// turned by 90°/270° is taller than wide, so "fit width/page" must use the swapped
+    /// dimensions instead of the page's own /Rotate-only size.
+    /// </summary>
+    private (double Width, double Height) GetCurrentPageDisplaySize()
+    {
+        PdfPageInfo page = _viewModel!.Document.Pages[Math.Clamp(_viewModel.CurrentPage, 0, _viewModel.PageCount - 1)];
+        return (_viewModel.UserRotation & 1) == 1
+            ? (page.DisplayHeightPoints, page.DisplayWidthPoints)
+            : (page.DisplayWidthPoints, page.DisplayHeightPoints);
     }
 
     public void SetZoom(double zoom) => ApplyZoomAtCenter(zoom);
@@ -323,10 +379,15 @@ public sealed partial class PdfCanvasHost : UserControl
             return;
         }
 
+        // Rotation changes every page's height, so the ScrollViewer can clamp the old
+        // offset before the new layout is applied and <see cref="CurrentPage"/> would
+        // already have moved to a different page. Remember where the reader was first.
+        int page = _viewModel.CurrentPage;
         _viewModel.Rotate();
         UpdateSpacer();
         // ScrollToPage 内部已经重新排瓦片并触发重绘，这里不再重复一次。
-        ScrollToPage(_viewModel.CurrentPage);
+        // 旋转会改变整篇高度，动画中的滚动目标会随布局变化被夹住，直接定位更可靠。
+        ScrollToPage(page, animated: false);
     }
 
     public void CopySelection()
@@ -394,7 +455,7 @@ public sealed partial class PdfCanvasHost : UserControl
             zoom,
             _viewModel.Layout.TotalHeight,
             Canvas.ActualHeight);
-        Scroller.ChangeView(null, newOffset, null, disableAnimation: true);
+        ChangeOffsetWhenReady(newOffset, animated: false);
         RequestTiles();
         Canvas.Invalidate();
         ViewStateChanged?.Invoke();
@@ -1615,7 +1676,38 @@ public sealed partial class PdfCanvasHost : UserControl
 
         PdfPageInfo page = _viewModel!.Document.Pages[span.PageIndex];
         double units = _viewModel.Layout.UnitsPerPoint;
-        return lines.Values
+
+        // Table cells can sit on baselines a fraction of a point apart. Grouping only by
+        // rounded bottom then produced two nearly identical rectangles for one visual line,
+        // and drawing both made the highlight twice as opaque as a normal line.
+        var merged = new List<(double Left, double Bottom, double Right, double Top)>();
+        foreach (var line in lines.Values.OrderBy(value => value.Bottom))
+        {
+            bool combined = false;
+            for (int i = 0; i < merged.Count; i++)
+            {
+                var current = merged[i];
+                double overlap = Math.Min(current.Top, line.Top) - Math.Max(current.Bottom, line.Bottom);
+                double smaller = Math.Min(current.Top - current.Bottom, line.Top - line.Bottom);
+                if (overlap > 0 && smaller > 0 && overlap >= smaller * 0.5)
+                {
+                    merged[i] = (
+                        Math.Min(current.Left, line.Left),
+                        Math.Min(current.Bottom, line.Bottom),
+                        Math.Max(current.Right, line.Right),
+                        Math.Max(current.Top, line.Top));
+                    combined = true;
+                    break;
+                }
+            }
+
+            if (!combined)
+            {
+                merged.Add(line);
+            }
+        }
+
+        return merged
             .Select(line => HighlightRect.FromBox(
                 new PdfCharBox(0, line.Left, line.Bottom, line.Right, line.Top),
                 page,

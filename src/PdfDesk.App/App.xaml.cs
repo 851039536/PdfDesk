@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
 using PdfDesk.Ml;
+using PdfDesk.Opening;
 using PdfDesk.Storage;
 using Windows.ApplicationModel.Activation;
 
@@ -87,7 +88,7 @@ public partial class App : Application
         string[] arguments = Environment.GetCommandLineArgs();
         string? file = arguments.Any(a => a == "--restore")
             ? Store.State.RecentFiles.FirstOrDefault(File.Exists)
-            : ExtractFileFromArguments(arguments);
+            : CommandLineFile.FindPdfPath(arguments.Skip(1));
         Log("initial file: " + (file ?? "<none>"));
         if (file is not null)
         {
@@ -138,45 +139,12 @@ public partial class App : Application
         {
             window.Activate();
             string? file = args.Data is ILaunchActivatedEventArgs launch
-                ? ExtractFileFromArguments(launch.Arguments)
+                ? CommandLineFile.FindPdfPath(launch.Arguments)
                 : null;
             if (file is not null)
             {
                 _ = window.OpenFileAsync(file);
             }
         });
-    }
-
-    private static string? ExtractFileFromArguments(string? arguments)
-    {
-        if (string.IsNullOrWhiteSpace(arguments))
-        {
-            return null;
-        }
-
-        foreach (string raw in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-        {
-            string candidate = raw.Trim('"');
-            if (candidate.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && File.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
-
-    private static string? ExtractFileFromArguments(string[] arguments)
-    {
-        foreach (string raw in arguments.Skip(1))
-        {
-            string candidate = raw.Trim('"');
-            if (candidate.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && File.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
     }
 }

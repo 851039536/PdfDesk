@@ -305,7 +305,9 @@
                     ItemInvoked="OnOutlineItemInvoked">
                     <TreeView.ItemTemplate>
                         <DataTemplate>
-                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                            <TreeViewItem ItemsSource="{Binding Children}" IsExpanded="False">
+                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                            </TreeViewItem>
                         </DataTemplate>
                     </TreeView.ItemTemplate>
                 </TreeView>
