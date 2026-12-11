@@ -307,6 +307,59 @@ public class TextChunkingTests
     }
 }
 
+public class OfflineTextCleanerTests
+{
+    [Theory]
+    [InlineData("主机主机", "主机")]
+    [InlineData("服务器服务器", "服务器")]
+    [InlineData("测试测试测试", "测试")]
+    [InlineData("版本版本", "版本")]
+    [InlineData("pdf pdf pdf", "pdf")]
+    public void CollapsesWholeRepetition(string input, string expected)
+    {
+        Assert.Equal(expected, OfflineTextCleaner.Clean(input));
+    }
+
+    [Theory]
+    [InlineData("主机服务器", "主机服务器")]
+    [InlineData("渐渐", "渐渐")]
+    [InlineData("哈哈", "哈哈")]
+    [InlineData("你好世界", "你好世界")]
+    public void LeavesNormalTextAlone(string input, string expected)
+    {
+        Assert.Equal(expected, OfflineTextCleaner.Clean(input));
+    }
+
+    [Theory]
+    [InlineData("配置 。", "配置。")]
+    [InlineData("错误 ！", "错误！")]
+    [InlineData("( 中文 )", "(中文)")]
+    public void NormalizesPunctuationSpacing(string input, string expected)
+    {
+        Assert.Equal(expected, OfflineTextCleaner.Clean(input));
+    }
+
+    [Theory]
+    [InlineData("安安装安装", true)]
+    [InlineData("主机主机", true)]
+    [InlineData("主机服务器", false)]
+    [InlineData("渐渐", false)]
+    public void DetectsImmediateBlockRepeat(string input, bool expected)
+    {
+        Assert.Equal(expected, OfflineTextCleaner.HasImmediateRepeat(input));
+    }
+
+    [Theory]
+    [InlineData("host", "host.")]
+    [InlineData("主机", "主机。")]
+    [InlineData("done.", "done.")]
+    [InlineData("结束！", "结束！")]
+    public void EnsuresTerminalPunctuation(string input, string expected)
+    {
+        Assert.Equal(expected, OfflineTextCleaner.EnsureTerminalPunctuation(input));
+    }
+}
+
 public class SettingsNormalizationTests
 {
     [Fact]

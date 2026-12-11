@@ -283,6 +283,14 @@ internal sealed class MarianTranslator : IDisposable
 
             generated.Add(next);
 
+            // 短片段上 OPUS-MT 会整段复读（pdf → pdf pdf … 直到 token 上限）。
+            // 一旦已生成的内容本身就是同一块的重复，就没必要继续解码了；
+            // 输出清理会把重复块合并成一块。
+            if (IsWholeTokenRepetition(generated))
+            {
+                break;
+            }
+
             var nextPast = new List<NamedOnnxValue>(_pastNames.Length);
             foreach (string name in _pastNames)
             {
@@ -328,6 +336,41 @@ internal sealed class MarianTranslator : IDisposable
         }
 
         return best;
+    }
+
+    /// <summary>已生成的 token 序列是否整段由同一块重复组成（周期可为 1）。</summary>
+    internal static bool IsWholeTokenRepetition(IReadOnlyList<int> tokens)
+    {
+        int n = tokens.Count;
+        if (n < 2)
+        {
+            return false;
+        }
+
+        for (int period = 1; period <= n / 2; period++)
+        {
+            if (n % period != 0)
+            {
+                continue;
+            }
+
+            bool same = true;
+            for (int i = period; i < n; i++)
+            {
+                if (tokens[i] != tokens[i % period])
+                {
+                    same = false;
+                    break;
+                }
+            }
+
+            if (same)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public void Dispose()

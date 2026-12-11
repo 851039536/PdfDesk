@@ -42,6 +42,24 @@ public sealed class OfflineTranslationService : IOfflineTranslation, IDisposable
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     (string text, int used) = engine.Translate(sentence);
+                    text = OfflineTextCleaner.Clean(text);
+
+                    // 仍留有块内复读（如「安安装安装」）：补句末标点再翻一次，通常能正常收尾。
+                    if (OfflineTextCleaner.HasImmediateRepeat(text))
+                    {
+                        string retryInput = OfflineTextCleaner.EnsureTerminalPunctuation(sentence);
+                        if (!string.Equals(retryInput, sentence, StringComparison.Ordinal))
+                        {
+                            (string retryText, int retryUsed) = engine.Translate(retryInput);
+                            retryText = OfflineTextCleaner.Clean(retryText);
+                            if (retryText.Length > 0 && !OfflineTextCleaner.HasImmediateRepeat(retryText))
+                            {
+                                text = retryText;
+                                used += retryUsed;
+                            }
+                        }
+                    }
+
                     if (text.Length > 0)
                     {
                         parts.Add(text);
