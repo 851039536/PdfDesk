@@ -39,6 +39,7 @@ public readonly record struct TranslationRouteError(string Message, string Code)
     public const string EmptyText = "empty_text";
     public const string TargetNotSupported = "target_not_supported";
     public const string OfflinePackMissing = "offline_pack_missing";
+    public const string SourceLanguageMismatch = "source_language_mismatch";
     public const string EndpointInvalid = "endpoint_invalid";
     public const string CloudConsentMissing = "cloud_consent_missing";
     public const string CloudNotConfigured = "cloud_not_configured";
@@ -102,6 +103,26 @@ public static class TranslationRouter
             OfflineDirection offlineDirection = direction.Target.Contains('中')
                 ? OfflineDirection.EnZh
                 : OfflineDirection.ZhEn;
+
+            // 显式目标语言可能和原文方向冲突（例如目标是 English，却把英文原文交给中→英模型）：
+            // 模型不会报错，只会把英文「翻译」成英文，用户看到的就是「怎么翻完还是英文」。
+            // 明确拦下并提示改回「自动」，不要静默产出无意义的结果。
+            bool sourceIsChinese = TranslationDirectionResolver.IsMostlyChinese(limited);
+            if (offlineDirection == OfflineDirection.EnZh && sourceIsChinese)
+            {
+                error = new TranslationRouteError(
+                    "原文看起来已是中文，离线包只支持英→中；请把目标语言设为「自动」或 English。",
+                    TranslationRouteError.SourceLanguageMismatch);
+                return false;
+            }
+
+            if (offlineDirection == OfflineDirection.ZhEn && !sourceIsChinese)
+            {
+                error = new TranslationRouteError(
+                    "原文看起来不是中文，离线包只支持中→英；请把目标语言设为「自动」或简体中文。",
+                    TranslationRouteError.SourceLanguageMismatch);
+                return false;
+            }
 
             if (offline is null || !offline.IsInstalled(offlineDirection))
             {

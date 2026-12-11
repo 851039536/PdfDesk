@@ -227,6 +227,30 @@ public class TranslationRouterTests
     }
 
     [Fact]
+    public void OfflineRejectsExplicitTargetThatConflictsWithSource()
+    {
+        var offline = new FakeOffline(installed: true);
+
+        // 目标 English + 英文原文：中→英模型会把英文再“翻”成英文，必须拦下
+        Assert.False(TranslationRouter.TryPrepare(
+            "This is an English sentence.", "English", Settings(offline: true), offline,
+            out _, out TranslationRouteError wrongTarget));
+        Assert.Equal(TranslationRouteError.SourceLanguageMismatch, wrongTarget.Code);
+
+        // 目标中文 + 中文原文：英→中模型会把中文再“翻”成中文
+        Assert.False(TranslationRouter.TryPrepare(
+            "这是一段中文文本。", "简体中文", Settings(offline: true), offline,
+            out _, out TranslationRouteError wrongSource));
+        Assert.Equal(TranslationRouteError.SourceLanguageMismatch, wrongSource.Code);
+
+        // 自动方向不受影响
+        Assert.True(TranslationRouter.TryPrepare(
+            "This is an English sentence.", "", Settings(offline: true), offline, out _, out _));
+        Assert.True(TranslationRouter.TryPrepare(
+            "这是一段中文文本。", "", Settings(offline: true), offline, out _, out _));
+    }
+
+    [Fact]
     public void EmptyTextIsRejectedBeforeRouting()
     {
         Assert.False(TranslationRouter.TryPrepare(

@@ -30,6 +30,11 @@ if (-not (Test-Path (Join-Path $offlineRoot 'en-zh\encoder_model_quantized.onnx'
 
 $settingsPath = Join-Path $env:LOCALAPPDATA 'PdfDesk\settings.json'
 $settingsBackup = Join-Path $env:TEMP 'pdfdesk-settings-offline-backup.json'
+# Recover from a previous crashed run before taking a new backup.
+if (Test-Path $settingsBackup) {
+    if (Test-Path $settingsPath) { Copy-Item $settingsBackup $settingsPath -Force }
+    Remove-Item $settingsBackup -Force
+}
 if (Test-Path $settingsPath) { Copy-Item $settingsPath $settingsBackup -Force }
 
 $settings = @{}
@@ -49,6 +54,9 @@ $settings | ConvertTo-Json -Depth 6 | Set-Content -Path $settingsPath -Encoding 
 
 $startup = Join-Path $env:LOCALAPPDATA 'PdfDesk\startup.log'
 Remove-Item $startup -Force -ErrorAction SilentlyContinue
+
+$p = $null
+try {
 
 $p = Start-Process -FilePath $exe -ArgumentList $sample -PassThru
 for ($i = 0; $i -lt 20 -and $p.MainWindowHandle -eq 0; $i++) {
@@ -83,15 +91,19 @@ $preview = if ($text.Length -gt 120) { $text.Substring(0, 120) } else { $text }
 Write-Output "offline translation length=$($text.Length)"
 Write-Output "offline translation preview=[$preview]"
 
-$p.CloseMainWindow() | Out-Null
-Start-Sleep -Seconds 2
-foreach ($proc in @(Get-Process PdfDesk -ErrorAction SilentlyContinue)) { $proc.Kill() }
-
-if (Test-Path $settingsBackup) {
-    Copy-Item $settingsBackup $settingsPath -Force
-    Remove-Item $settingsBackup -Force
-}
-
 if ($text -notmatch '[\u4e00-\u9fff]') { throw "offline translation produced no Chinese text: [$text]" }
 
 Write-Output 'offline verify finished'
+
+}
+finally {
+    if ($null -ne $p -and -not $p.HasExited) {
+        $p.CloseMainWindow() | Out-Null
+        Start-Sleep -Seconds 2
+    }
+    foreach ($proc in @(Get-Process PdfDesk -ErrorAction SilentlyContinue)) { $proc.Kill() }
+    if (Test-Path $settingsBackup) {
+        Copy-Item $settingsBackup $settingsPath -Force
+        Remove-Item $settingsBackup -Force
+    }
+}

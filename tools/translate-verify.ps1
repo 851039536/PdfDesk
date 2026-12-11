@@ -20,6 +20,11 @@ $port = 18765
 foreach ($proc in @(Get-Process PdfDesk -ErrorAction SilentlyContinue)) { $proc.Kill() }
 Start-Sleep -Milliseconds 500
 
+# Recover from a previous crashed run first: its stub settings may still be live in settings.json.
+if (Test-Path $settingsBackup) {
+    if (Test-Path $settingsPath) { Copy-Item $settingsBackup $settingsPath -Force }
+    Remove-Item $settingsBackup -Force
+}
 if (Test-Path $settingsPath) { Copy-Item $settingsPath $settingsBackup -Force }
 Remove-Item $stubDir -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $stubDir -Force | Out-Null
@@ -107,6 +112,11 @@ $settings | ConvertTo-Json -Depth 6 | Set-Content -Path $settingsPath -Encoding 
 $startup = Join-Path $env:LOCALAPPDATA 'PdfDesk\startup.log'
 Remove-Item $startup -Force -ErrorAction SilentlyContinue
 
+# The user's settings must be restored even when an assertion throws; otherwise the stub
+# endpoint/target language stays behind and later real translations look "broken".
+$p = $null
+try {
+
 $p = Start-Process -FilePath $exe -ArgumentList $sample -PassThru
 for ($i = 0; $i -lt 20 -and $p.MainWindowHandle -eq 0; $i++) {
     Start-Sleep -Milliseconds 500
@@ -178,15 +188,19 @@ if (Test-Path $startup) {
     Get-Content $startup -Tail 20 | Where-Object { $_ -match 'translate|Translation' } | ForEach-Object { Write-Output "log: $_" }
 }
 
-$p.CloseMainWindow() | Out-Null
-Start-Sleep -Seconds 2
-foreach ($proc in @(Get-Process PdfDesk -ErrorAction SilentlyContinue)) { $proc.Kill() }
-Stop-Job $job -ErrorAction SilentlyContinue
-Remove-Job $job -Force -ErrorAction SilentlyContinue
-
-if (Test-Path $settingsBackup) {
-    Copy-Item $settingsBackup $settingsPath -Force
-    Remove-Item $settingsBackup -Force
-}
-
 Write-Output 'translate verify finished'
+
+}
+finally {
+    if ($null -ne $p -and -not $p.HasExited) {
+        $p.CloseMainWindow() | Out-Null
+        Start-Sleep -Seconds 2
+    }
+    foreach ($proc in @(Get-Process PdfDesk -ErrorAction SilentlyContinue)) { $proc.Kill() }
+    Stop-Job $job -ErrorAction SilentlyContinue
+    Remove-Job $job -Force -ErrorAction SilentlyContinue
+    if (Test-Path $settingsBackup) {
+        Copy-Item $settingsBackup $settingsPath -Force
+        Remove-Item $settingsBackup -Force
+    }
+}
