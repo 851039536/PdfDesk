@@ -129,6 +129,16 @@
             </ListView>
         </Border>
 
-        <controls:PdfCanvasHost x:Name="CanvasHost" Grid.Row="2" />
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="PaneColumn" Width="0" />
+            </Grid.ColumnDefinitions>
+            <controls:PdfCanvasHost x:Name="CanvasHost" />
+            <controls:TranslationPane
+                x:Name="TranslationView"
+                Grid.Column="1"
+                Visibility="Collapsed" />
+        </Grid>
     </Grid>
 </UserControl>

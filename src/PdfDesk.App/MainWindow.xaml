@@ -23,22 +23,54 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <InfoBar
-            x:Name="FileChangeBar"
-            Grid.Row="0"
-            AutomationProperties.AutomationId="FileChangeBar"
-            Closed="OnFileChangeBarClosed"
-            IsOpen="False"
-            Severity="Informational"
-            Title="文件已变更">
-            <InfoBar.ActionButton>
-                <Button
-                    AutomationProperties.AutomationId="ReloadButton"
-                    AutomationProperties.Name="重新加载文件"
-                    Click="OnReloadClick"
-                    Content="重新加载" />
-            </InfoBar.ActionButton>
-        </InfoBar>
+        <StackPanel Grid.Row="0">
+            <InfoBar
+                x:Name="FileChangeBar"
+                AutomationProperties.AutomationId="FileChangeBar"
+                Closed="OnFileChangeBarClosed"
+                IsOpen="False"
+                Severity="Informational"
+                Title="文件已变更">
+                <InfoBar.ActionButton>
+                    <Button
+                        AutomationProperties.AutomationId="ReloadButton"
+                        AutomationProperties.Name="重新加载文件"
+                        Click="OnReloadClick"
+                        Content="重新加载" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar
+                x:Name="ScanBar"
+                AutomationProperties.AutomationId="ScanBar"
+                Closed="OnScanBarClosed"
+                IsOpen="False"
+                Severity="Informational"
+                Title="这看起来是扫描件">
+                <InfoBar.Content>
+                    <StackPanel
+                        Padding="0,4,0,8"
+                        Orientation="Horizontal"
+                        Spacing="4">
+                        <Button
+                            AutomationProperties.AutomationId="ScanRecognizePageButton"
+                            Click="OnScanRecognizePageClick"
+                            Content="识别本页"
+                            Style="{StaticResource MacCompactButtonStyle}" />
+                        <Button
+                            AutomationProperties.AutomationId="ScanRecognizeAllButton"
+                            Click="OnScanRecognizeAllClick"
+                            Content="识别全文"
+                            Style="{StaticResource MacCompactButtonStyle}" />
+                        <Button
+                            AutomationProperties.AutomationId="ScanIgnoreButton"
+                            Click="OnScanIgnoreClick"
+                            Content="忽略"
+                            Style="{StaticResource MacCompactButtonStyle}" />
+                    </StackPanel>
+                </InfoBar.Content>
+            </InfoBar>
+        </StackPanel>
 
         <!-- 工具栏：分组之间靠留白分隔，不再画竖线；按钮只在悬停时浮出圆角底色。 -->
         <Grid Grid.Row="1" Padding="12,9">
@@ -135,6 +167,33 @@
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Button
+                        AutomationProperties.AutomationId="TranslateButton"
+                        AutomationProperties.Name="翻译选中或本页"
+                        Click="OnTranslateClick"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="翻译选中/本页 (Ctrl+Shift+T)">
+                        <SymbolIcon Symbol="Globe" />
+                    </Button>
+                    <Button
+                        AutomationProperties.AutomationId="OcrButton"
+                        AutomationProperties.Name="识别当前页"
+                        Click="OnOcrClick"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="识别当前页 (Ctrl+Shift+O)">
+                        <SymbolIcon Symbol="Scan" />
+                    </Button>
+                    <Button
+                        AutomationProperties.AutomationId="OcrAllButton"
+                        AutomationProperties.Name="识别全文"
+                        Click="OnOcrAllClick"
+                        Style="{StaticResource MacToolbarButtonStyle}"
+                        ToolTipService.ToolTip="识别全文并纳入搜索 (Ctrl+Shift+R)">
+                        <SymbolIcon Symbol="Library" />
+                    </Button>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Spacing="2">
                     <ToggleButton
                         x:Name="SidebarToggle"
                         AutomationProperties.AutomationId="SidebarToggle"
@@ -171,6 +230,7 @@
                                     <RadioMenuFlyoutItem x:Name="Cache128Item" AutomationProperties.AutomationId="Cache128Item" Click="OnCacheClick" GroupName="Cache" Tag="128" Text="128 MB" />
                                     <RadioMenuFlyoutItem x:Name="Cache256Item" AutomationProperties.AutomationId="Cache256Item" Click="OnCacheClick" GroupName="Cache" Tag="256" Text="256 MB" />
                                 </MenuFlyoutSubItem>
+                                <MenuFlyoutItem Click="OnTranslationSettingsClick" AutomationProperties.AutomationId="TranslationSettingsItem" Text="翻译与识别…" />
                                 <MenuFlyoutItem Click="OnOpenSettingsFolderClick" Text="打开配置文件夹" />
                             </MenuFlyout>
                         </Button.Flyout>

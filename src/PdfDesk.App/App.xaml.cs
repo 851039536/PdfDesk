@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
+using PdfDesk.Ml;
 using PdfDesk.Storage;
 using Windows.ApplicationModel.Activation;
 
@@ -14,6 +15,8 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        // 识别缓存/模型与设置同根：%LOCALAPPDATA%\PdfDesk（测试可改到临时目录）
+        OcrMediaPaths.Root = Store.Directory;
         UnhandledException += (_, e) =>
         {
             e.Handled = true;

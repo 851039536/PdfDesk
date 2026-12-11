@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PdfDesk.Core\PdfDesk.Core.csproj" />
+    <ProjectReference Include="..\..\src\PdfDesk.Ml\PdfDesk.Ml.csproj" />
   </ItemGroup>
 
   <ItemGroup>

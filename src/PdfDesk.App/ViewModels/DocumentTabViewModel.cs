@@ -5,6 +5,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using PdfDesk.Ml.Ocr;
+using PdfDesk.Ocr;
 using PdfDesk.Pdf;
 using PdfDesk.Rendering;
 using PdfDesk.Storage;
@@ -28,7 +30,22 @@ public readonly record struct HighlightRect(double X, double Y, double Width, do
     }
 }
 
-public sealed record SearchHit(int PageIndex, int CharIndex, int CharCount, string Snippet)
+public enum SearchSource
+{
+    /// <summary>PDF 文字层</summary>
+    Text,
+
+    /// <summary>扫描页的 OCR 结果</summary>
+    Ocr,
+}
+
+public sealed record SearchHit(
+    int PageIndex,
+    int CharIndex,
+    int CharCount,
+    string Snippet,
+    SearchSource Source = SearchSource.Text,
+    int OcrLineIndex = -1)
 {
     public string PageText => $"第 {PageIndex + 1} 页";
 }
@@ -492,6 +509,47 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>OCR 命中行在页面内的纵向偏移（DIP，从页顶算），用于滚动到扫描件命中行。</summary>
+    public double GetOcrLineOffsetInPage(int pageIndex, int lineIndex)
+    {
+        HighlightRect? rect = GetOcrLineHighlight(pageIndex, lineIndex);
+        return rect?.Y ?? 0;
+    }
+
+    /// <summary>OCR 命中行的画布高亮矩形（用户空间 → 视图坐标，与文本高亮同一套变换）。</summary>
+    public HighlightRect? GetOcrLineHighlight(int pageIndex, int lineIndex)
+    {
+        if (_disposed || (uint)pageIndex >= (uint)PageCount || _ocrStore is null)
+        {
+            return null;
+        }
+
+        if (!_ocrStore.TryGet(pageIndex, out OcrPageText? page) || page is null
+            || (uint)lineIndex >= (uint)page.Lines.Count)
+        {
+            return null;
+        }
+
+        try
+        {
+            OcrLine line = page.Lines[lineIndex];
+            PdfPageInfo info = Document.Pages[pageIndex];
+            int rotation = info.TotalRotation(UserRotation);
+
+            (double x1, double y1) = PageTransform.PageToView(
+                line.Left, line.Bottom, info.RawWidthPoints, info.RawHeightPoints, rotation, Layout.UnitsPerPoint);
+            (double x2, double y2) = PageTransform.PageToView(
+                line.Right, line.Top, info.RawWidthPoints, info.RawHeightPoints, rotation, Layout.UnitsPerPoint);
+
+            return new HighlightRect(
+                Math.Min(x1, x2), Math.Min(y1, y2), Math.Abs(x2 - x1), Math.Abs(y2 - y1), true);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public void SetZoom(double zoom)
     {
         zoom = ZoomMath.Clamp(zoom);
@@ -521,6 +579,30 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         CurrentPage = Math.Clamp(pageIndex, 0, Math.Max(0, PageCount - 1));
     }
 
+    /// <summary>
+    /// 取一页的文字层文本（「翻译本页」用）。文本页按需创建并立即释放，
+    /// 不在 UI 线程长期持有原生句柄；扫描页返回空串，调用方据此提示先识别。
+    /// </summary>
+    public string GetPageText(int pageIndex)
+    {
+        if (Document.PageCount == 0)
+        {
+            return string.Empty;
+        }
+
+        pageIndex = Math.Clamp(pageIndex, 0, Document.PageCount - 1);
+        try
+        {
+            using PdfTextPage page = Document.CreateTextPage(pageIndex);
+            return page.GetText();
+        }
+        catch (Exception ex)
+        {
+            App.Log("GetPageText failed: " + ex.Message);
+            return string.Empty;
+        }
+    }
+
     public async Task<SearchResultSet> SearchAsync(        SearchOptions options,
         IProgress<SearchProgress>? progress,
         CancellationToken cancellationToken)
@@ -529,6 +611,18 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         {
             return new SearchResultSet([], 0, false);
         }
+
+        // 搜索前确保 OCR 缓存已就绪：重启后即使没有先做识别，也能搜到上次落盘的扫描页文字。
+        try
+        {
+            EnsureOcrStore();
+        }
+        catch (Exception ex)
+        {
+            App.Log("ocr store init failed: " + ex.Message);
+        }
+
+        OcrStore? ocrStore = _ocrStore;
 
         return await Task.Run(() =>
         {
@@ -557,6 +651,24 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
                     {
                         truncated = true;
                         break;
+                    }
+                }
+
+                // 扫描页没有文字层：搜索缓存的 OCR 文本，命中行用于跳转/高亮。
+                if (!truncated && textPage.CharCount == 0 && ocrStore is not null
+                    && ocrStore.TryGet(pageIndex, out OcrPageText? ocrPage) && ocrPage is not null)
+                {
+                    foreach (OcrMatch match in OcrTextSearch.Find(
+                        ocrPage, options.Query, options.MatchCase, options.WholeWord, MaxMatchesPerPage))
+                    {
+                        results.Add(new SearchHit(
+                            pageIndex, match.Start, match.Count, match.Snippet,
+                            SearchSource.Ocr, match.LineIndex));
+                        if (results.Count >= MaxSearchHits)
+                        {
+                            truncated = true;
+                            break;
+                        }
                     }
                 }
 
@@ -897,6 +1009,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        DisposeOcr();
         Scheduler.Dispose();
         Cache.Clear();
         Document.Dispose();

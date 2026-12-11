@@ -43,6 +43,28 @@ internal static class Program
             return 0;
         }
 
+        if (args[0] == "--make-scan" && args.Length >= 2)
+        {
+            File.WriteAllBytes(args[1], ScanPdf.Create());
+            Console.WriteLine($"scan sample written: {args[1]} ({new FileInfo(args[1]).Length / 1024} KB)");
+            return 0;
+        }
+
+        if (args[0] == "--probe" && args.Length >= 2)
+        {
+            using PdfDocument probeDoc = PdfDocument.Open(args[1]);
+            using PdfTextPage probeText = probeDoc.CreateTextPage(0);
+            using var probeRenderer = new TileRenderer();
+            PdfPageInfo probePage = probeDoc.Pages[0];
+            (int probeW, int probeH, _) = PdfDesk.Ocr.OcrGeometry.RenderSize(
+                probePage.WidthPoints, probePage.HeightPoints, 100);
+            TilePixels? probePixels = probeRenderer.RenderWholePage(probeDoc, 0, probeW, probeH);
+            Console.WriteLine(
+                $"probe: pages={probeDoc.PageCount} size={probePage.WidthPoints:0.#}x{probePage.HeightPoints:0.#} " +
+                $"textChars={probeText.CharCount} render={probeW}x{probeH} nonWhite={CountNonWhite(probePixels)}");
+            return 0;
+        }
+
         if (args[0] == "--tile-bench" && args.Length >= 2)
         {
             int bucket = args.Length >= 3 && int.TryParse(args[2], out int parsedBucket) ? parsedBucket : 2048;

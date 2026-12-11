@@ -1,0 +1,116 @@
+<UserControl
+    x:Class="PdfDesk.App.Controls.TranslationPane"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    HorizontalAlignment="Stretch"
+    VerticalAlignment="Stretch">
+
+    <Border
+        Background="{ThemeResource MacSurfaceBrush}"
+        BorderBrush="{ThemeResource MacHoverBrush}"
+        BorderThickness="1,0,0,0">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Padding="12,10,8,6" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <TextBlock FontSize="14" FontWeight="SemiBold" Text="译文" />
+                    <TextBlock
+                        x:Name="EngineText"
+                        VerticalAlignment="Center"
+                        FontSize="11"
+                        Foreground="{ThemeResource MacSubtleTextBrush}" />
+                </StackPanel>
+                <Button
+                    Grid.Column="1"
+                    AutomationProperties.AutomationId="TranslationCloseButton"
+                    AutomationProperties.Name="关闭译文栏"
+                    Click="OnCloseClick"
+                    Content="关闭"
+                    Style="{StaticResource MacCompactButtonStyle}" />
+            </Grid>
+
+            <ScrollViewer
+                Grid.Row="1"
+                Padding="12,0,12,8"
+                VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="10">
+                    <TextBlock
+                        x:Name="StatusText"
+                        AutomationProperties.AutomationId="TranslationStatus"
+                        AutomationProperties.LiveSetting="Polite"
+                        FontSize="12"
+                        Foreground="{ThemeResource MacSubtleTextBrush}"
+                        TextWrapping="Wrap" />
+                    <ProgressBar
+                        x:Name="BusyBar"
+                        Height="3"
+                        IsIndeterminate="True"
+                        Visibility="Collapsed" />
+                    <Expander
+                        x:Name="SourceExpander"
+                        HorizontalAlignment="Stretch"
+                        Header="原文"
+                        IsExpanded="False">
+                        <TextBlock
+                            x:Name="SourceText"
+                            FontSize="12"
+                            IsTextSelectionEnabled="True"
+                            TextWrapping="Wrap" />
+                    </Expander>
+                    <TextBlock
+                        x:Name="ResultText"
+                        AutomationProperties.AutomationId="TranslationText"
+                        FontSize="14"
+                        IsTextSelectionEnabled="True"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="MetaText"
+                        AutomationProperties.AutomationId="TranslationMeta"
+                        FontSize="11"
+                        Foreground="{ThemeResource MacSubtleTextBrush}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <StackPanel
+                Grid.Row="2"
+                Padding="12,2,12,10"
+                Orientation="Horizontal"
+                Spacing="4">
+                <Button
+                    x:Name="TranslatePageButton"
+                    AutomationProperties.AutomationId="TranslationPageButton"
+                    AutomationProperties.Name="翻译本页"
+                    Click="OnTranslatePageClick"
+                    Content="翻译本页"
+                    Style="{StaticResource MacCompactButtonStyle}" />
+                <Button
+                    x:Name="CopyButton"
+                    AutomationProperties.AutomationId="TranslationCopyButton"
+                    AutomationProperties.Name="复制译文"
+                    Click="OnCopyClick"
+                    Content="复制"
+                    Style="{StaticResource MacCompactButtonStyle}" />
+                <Button
+                    x:Name="RetryButton"
+                    AutomationProperties.AutomationId="TranslationRetryButton"
+                    AutomationProperties.Name="重试"
+                    Click="OnRetryClick"
+                    Content="重试"
+                    Style="{StaticResource MacCompactButtonStyle}" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

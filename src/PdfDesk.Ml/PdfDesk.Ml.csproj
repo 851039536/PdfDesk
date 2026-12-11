@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>PdfDesk.Ml</RootNamespace>
+    <AssemblyName>PdfDesk.Ml</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 纯 C# PP-OCRv6 推理（无原生依赖），由 PdfDesk.Ml 隔离，Core/Bench 不背模型体积 -->
+    <PackageReference Include="Sdcb.SimdPaddleOCR" Version="3.0.0" />
+    <!-- Tiny 模型（约 6 MB，内嵌资源）；1.0.1 修了字典里的全角空格 -->
+    <PackageReference Include="Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny" Version="1.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PdfDesk.Core\PdfDesk.Core.csproj" />
+  </ItemGroup>
+
+</Project>

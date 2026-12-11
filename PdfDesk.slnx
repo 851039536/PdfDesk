@@ -3,6 +3,7 @@
     <Platform Name="x64" />
   </Configurations>
   <Project Path="src/PdfDesk.Core/PdfDesk.Core.csproj" />
+  <Project Path="src/PdfDesk.Ml/PdfDesk.Ml.csproj" />
   <Project Path="src/PdfDesk.App/PdfDesk.App.csproj">
     <Platform Solution="*|x64" Project="x64" />
   </Project>

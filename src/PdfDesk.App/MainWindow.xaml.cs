@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
+using PdfDesk.App.Services;
 using PdfDesk.App.ViewModels;
 using PdfDesk.App.Views;
 using PdfDesk.Pdf;
@@ -25,6 +26,7 @@ namespace PdfDesk.App;
 public sealed partial class MainWindow : Window
 {
     private readonly AppStateStore _store;
+    private TranslationService? _translation;
     private readonly ObservableCollection<ThumbnailItem> _thumbnails = new();
     private bool _suppressZoomChanged;
     private bool _fullScreen;
@@ -34,6 +36,7 @@ public sealed partial class MainWindow : Window
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _cacheStatusTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _fileWatchTimer;
     private readonly Dictionary<TabViewItem, (DateTime WriteUtc, long Length)> _fileStamps = new();
+    private readonly HashSet<TabViewItem> _scanPrompted = new();
     private TabViewItem? _pendingChangeTab;
 
     public MainWindow(AppStateStore store)
@@ -93,15 +96,57 @@ public sealed partial class MainWindow : Window
 
     private DocumentTabViewModel? ActiveDocument => ActiveView?.ViewModel;
 
+    /// <summary>翻译服务按需创建：冷启动不读模型、不建引擎。</summary>
+    private TranslationService Translation => _translation ??= new TranslationService(_store);
+
     /// <summary>打开与重载共用的标签页装配：订阅状态回调，并把当前暗色阅读设置同步下去。</summary>
     private PdfTabView CreateTabView(DocumentTabViewModel viewModel)
     {
         viewModel.PageInfoProgressChanged += UpdateStatus;
-        var view = new PdfTabView(viewModel);
+        var view = new PdfTabView(viewModel, Translation);
         view.SetDark(_store.Settings.DarkReading);
         viewModel.DarkReading = _store.Settings.DarkReading;
         view.ViewStateChanged += UpdateStatus;
+        view.SettingsRequested += () => _ = ShowTranslationSettingsAsync();
+        viewModel.OcrProgress += (done, total) => OnOcrProgress(viewModel, done, total);
+        viewModel.OcrStatus += status =>
+        {
+            if (ReferenceEquals(ActiveDocument, viewModel))
+            {
+                StatusText.Text = status;
+            }
+        };
         return view;
+    }
+
+    private void OnOcrProgress(DocumentTabViewModel document, int done, int total)
+    {
+        if (!ReferenceEquals(ActiveDocument, document))
+        {
+            return;
+        }
+
+        if (done < 0)
+        {
+            UpdateStatus();
+            return;
+        }
+
+        StatusText.Text = $"识别中 {done}/{total} 页…（再次点「识别全文」取消）";
+    }
+
+    private async Task ShowTranslationSettingsAsync()
+    {
+        if (!await EnsureXamlRootAsync())
+        {
+            return;
+        }
+
+        var dialog = new TranslationSettingsDialog(Translation)
+        {
+            XamlRoot = RootLayout.XamlRoot,
+        };
+        await dialog.ShowAsync();
     }
 
     /// <summary>
@@ -174,11 +219,13 @@ public sealed partial class MainWindow : Window
                 Tabs.SelectedItem = tab;
                 App.Log("tab added");
                 _fileStamps[tab] = StampOf(path);
+                _scanPrompted.Remove(tab);
                 EmptyState.Visibility = Visibility.Collapsed;
                 _store.AddRecent(path);
                 RefreshSidePane(viewModel);
                 UpdateStatus();
                 UpdateWindowTitle();
+                MaybePromptScan(tab);
                 return;
             }
             catch (PdfiumException ex) when (ex.IsPasswordError)
@@ -324,6 +371,33 @@ public sealed partial class MainWindow : Window
 
         UpdateStatus();
         UpdateWindowTitle();
+        MaybePromptScan(Tabs.SelectedItem as TabViewItem);
+    }
+
+    /// <summary>
+    /// 打开疑似扫描件时提示识别：只检查第 1 页的文字层，成本是一次文本页创建；
+    /// 每个标签只提示一次（用户点「忽略」后不再骚扰）。
+    /// </summary>
+    private void MaybePromptScan(TabViewItem? tab)
+    {
+        if (tab?.Content is not PdfTabView view || !_store.Settings.OcrPromptOnScan)
+        {
+            return;
+        }
+
+        if (!_scanPrompted.Add(tab))
+        {
+            return;
+        }
+
+        if (view.ViewModel.HasTextLayer(0))
+        {
+            return;
+        }
+
+        ScanBar.Title = $"这看起来是扫描件：{view.ViewModel.Title}";
+        ScanBar.Message = "识别文字后才能搜索、复制和翻译扫描页。";
+        ScanBar.IsOpen = true;
     }
 
     private void UpdateWindowTitle()
@@ -367,6 +441,7 @@ public sealed partial class MainWindow : Window
             if (!_fileStamps.TryGetValue(tab, out var known))
             {
                 _fileStamps[tab] = StampOf(path);
+                _scanPrompted.Remove(tab);
                 continue;
             }
 
@@ -448,6 +523,7 @@ public sealed partial class MainWindow : Window
                 oldDocument.Dispose();
 
                 _fileStamps[tab] = StampOf(path);
+                _scanPrompted.Remove(tab);
                 _pendingChangeTab = null;
                 FileChangeBar.IsOpen = false;
 
@@ -542,6 +618,64 @@ public sealed partial class MainWindow : Window
     private void OnCopyClick(object sender, RoutedEventArgs e)
     {
         ActiveView?.CopySelection();
+    }
+
+    private void OnTranslateClick(object sender, RoutedEventArgs e)
+    {
+        _ = ActiveView?.TranslateSelectionAsync();
+    }
+
+    private void OnOcrClick(object sender, RoutedEventArgs e)
+    {
+        _ = ActiveView?.RecognizePageAsync();
+    }
+
+    private void OnOcrAllClick(object sender, RoutedEventArgs e) => ToggleDocumentOcr();
+
+    /// <summary>「识别全文」是开关：运行中再按一次等于取消（已识别的页会保留）。</summary>
+    private void ToggleDocumentOcr()
+    {
+        DocumentTabViewModel? document = ActiveDocument;
+        if (document is null)
+        {
+            return;
+        }
+
+        if (document.IsDocumentOcrRunning)
+        {
+            document.CancelDocumentOcr();
+            StatusText.Text = "正在取消识别…";
+            return;
+        }
+
+        _ = ActiveView?.RecognizeDocumentAsync();
+    }
+
+    private void OnScanRecognizePageClick(object sender, RoutedEventArgs e)
+    {
+        ScanBar.IsOpen = false;
+        _ = ActiveView?.RecognizePageAsync();
+    }
+
+    private void OnScanRecognizeAllClick(object sender, RoutedEventArgs e)
+    {
+        ScanBar.IsOpen = false;
+        _ = ActiveView?.RecognizeDocumentAsync();
+    }
+
+    private void OnScanIgnoreClick(object sender, RoutedEventArgs e)
+    {
+        ScanBar.IsOpen = false;
+    }
+
+    private void OnScanBarClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        // 用户关掉提示后本次会话不再弹同一标签
+    }
+
+    private void OnTranslationSettingsClick(object sender, RoutedEventArgs e)
+    {
+        _ = ShowTranslationSettingsAsync();
     }
 
     private void OnSidebarClick(object sender, RoutedEventArgs e)
@@ -854,6 +988,11 @@ public sealed partial class MainWindow : Window
         AddAccelerator((VirtualKey)0xBB, VirtualKeyModifiers.Control, () => { ActiveView?.ZoomIn(); UpdateStatus(); });
         AddAccelerator((VirtualKey)0xBD, VirtualKeyModifiers.Control, () => { ActiveView?.ZoomOut(); UpdateStatus(); });
         AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, ToggleDark);
+        AddAccelerator(VirtualKey.T, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift,
+            () => _ = ActiveView?.TranslateSelectionAsync());
+        AddAccelerator(VirtualKey.O, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift,
+            () => _ = ActiveView?.RecognizePageAsync());
+        AddAccelerator(VirtualKey.R, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, ToggleDocumentOcr);
         AddAccelerator(VirtualKey.C, VirtualKeyModifiers.Control, () =>
         {
             if (!IsTextInputFocused())
@@ -942,6 +1081,8 @@ public sealed partial class MainWindow : Window
     {
         Tabs.TabItems.Remove(tab);
         _fileStamps.Remove(tab);
+        _scanPrompted.Remove(tab);
+        ScanBar.IsOpen = false;
         if (ReferenceEquals(_pendingChangeTab, tab))
         {
             _pendingChangeTab = null;

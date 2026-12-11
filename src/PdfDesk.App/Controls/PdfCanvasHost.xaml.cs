@@ -30,6 +30,7 @@ public sealed partial class PdfCanvasHost : UserControl
     private readonly Dictionary<int, PdfTextPage> _selectionPages = new();
     private readonly Dictionary<int, PageTextLayout> _selectionLayouts = new();
     private readonly Dictionary<int, List<HighlightRect>> _selectionRectsByPage = new();
+    private (int Page, HighlightRect Rect)? _ocrHighlight;
     private readonly Dictionary<int, List<PdfLink>> _linkCache = new();
     private const int IdcArrow = 32512;
     private const int IdcHand = 32649;
@@ -120,10 +121,28 @@ public sealed partial class PdfCanvasHost : UserControl
 
     public bool HasSelection => !string.IsNullOrEmpty(_selectionText);
 
+    /// <summary>当前页（跟随最后一次跳转/续读），供「翻译本页」「识别本页」使用。</summary>
+    public int CurrentPage => _viewModel?.CurrentPage ?? 0;
+
+    /// <summary>
+    /// 当前选区的文本。拖选过程中只重建高亮矩形，文本要到松手/复制时才拼接；
+    /// 翻译取词也要在这里按需构建一次，但绝不能顺手改写剪贴板。
+    /// </summary>
+    public string GetSelectionText()
+    {
+        if (string.IsNullOrEmpty(_selectionText) && _anchorPage >= 0 && _selectionTargetPage >= 0)
+        {
+            ApplySelection(rebuildText: true);
+        }
+
+        return _selectionText ?? "";
+    }
+
     public void SetViewModel(DocumentTabViewModel viewModel)
     {
         App.Log("PdfCanvasHost.SetViewModel");
         ClearSelection();
+        _ocrHighlight = null;
         if (_viewModel is not null)
         {
             _viewModel.RepaintRequested -= OnRepaintRequested;
@@ -159,6 +178,7 @@ public sealed partial class PdfCanvasHost : UserControl
         FlushPositionSave();
         ClearSelection();
         DisposeGpuResources();
+        _ocrHighlight = null;
         _linkCache.Clear();
         _hoverPage = -1;
         _hoverLink = null;
@@ -262,6 +282,13 @@ public sealed partial class PdfCanvasHost : UserControl
     }
 
     public void ZoomIn() => ApplyZoomAtCenter(_viewModel is null ? 1.0 : _viewModel.Zoom * 1.2);
+
+    /// <summary>设置/清除 OCR 命中行高亮（<paramref name="pageIndex"/> 小于 0 或 rect 为空表示清除）。</summary>
+    public void SetOcrHighlight(int pageIndex, HighlightRect? rect)
+    {
+        _ocrHighlight = rect is { } value && pageIndex >= 0 ? (pageIndex, value) : null;
+        Canvas.Invalidate();
+    }
 
     public void ZoomOut() => ApplyZoomAtCenter(_viewModel is null ? 1.0 : _viewModel.Zoom / 1.2);
 
@@ -651,6 +678,16 @@ public sealed partial class PdfCanvasHost : UserControl
                 session.FillRectangle(
                     new Rect(pageLeft + highlight.X, pageTop + highlight.Y, highlight.Width, highlight.Height),
                     color);
+            }
+
+            // OCR 命中行：绿色半透明底 + 细边框，和黄色搜索高亮区分开
+            if (_ocrHighlight is { } ocrHighlight && ocrHighlight.Page == pageIndex)
+            {
+                var ocrRect = new Rect(
+                    pageLeft + ocrHighlight.Rect.X, pageTop + ocrHighlight.Rect.Y,
+                    ocrHighlight.Rect.Width, ocrHighlight.Rect.Height);
+                session.FillRectangle(ocrRect, Color.FromArgb(70, 0, 170, 120));
+                session.DrawRectangle(ocrRect, Color.FromArgb(190, 0, 140, 100), 1.2f);
             }
 
             if (_selectionRectsByPage.TryGetValue(pageIndex, out List<HighlightRect>? selectionRects))

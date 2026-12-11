@@ -38,6 +38,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PdfDesk.Core\PdfDesk.Core.csproj" />
+    <ProjectReference Include="..\PdfDesk.Ml\PdfDesk.Ml.csproj" />
   </ItemGroup>
 
   <!--
