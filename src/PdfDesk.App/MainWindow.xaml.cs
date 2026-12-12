@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Runtime;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -12,6 +13,7 @@ using Microsoft.UI.Windowing;
 using PdfDesk.App.Services;
 using PdfDesk.App.ViewModels;
 using PdfDesk.App.Views;
+using PdfDesk.Ml.Ocr;
 using PdfDesk.Pdf;
 using PdfDesk.Storage;
 using Windows.ApplicationModel.DataTransfer;
@@ -35,6 +37,7 @@ public sealed partial class MainWindow : Window
     private int _thumbHighlightPage = -1;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _cacheStatusTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _fileWatchTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _ocrIdleTimer;
     private readonly Dictionary<TabViewItem, (DateTime WriteUtc, long Length)> _fileStamps = new();
     private readonly HashSet<TabViewItem> _scanPrompted = new();
     private TabViewItem? _pendingChangeTab;
@@ -66,6 +69,25 @@ public sealed partial class MainWindow : Window
         _fileWatchTimer.Interval = TimeSpan.FromSeconds(2);
         _fileWatchTimer.Tick += (_, _) => CheckFileChanges();
         _fileWatchTimer.Start();
+
+        // OCR 模型约 300 MB：README 承诺空闲 5 分钟释放，这里真正落地（以前只实现了
+        // ReleaseIfIdle，却没有任何调用方，识别一次后模型会常驻到进程退出）。
+        _ocrIdleTimer = DispatcherQueue.CreateTimer();
+        _ocrIdleTimer.Interval = TimeSpan.FromMinutes(1);
+        _ocrIdleTimer.IsRepeating = true;
+        _ocrIdleTimer.Tick += (_, _) =>
+        {
+            // ReleaseIfIdle 与推理共用一把锁：放到线程池，避免识别进行中时卡住 UI。
+            _ = Task.Run(() =>
+            {
+                if (OcrEngine.Shared.ReleaseIfIdle(TimeSpan.FromMinutes(5)))
+                {
+                    TrimManagedMemory();
+                    App.Log("released idle OCR engine");
+                }
+            });
+        };
+        _ocrIdleTimer.Start();
 
         Closed += OnClosed;
     }
@@ -1120,10 +1142,39 @@ public sealed partial class MainWindow : Window
             _thumbnails.Clear();
             _sideDocument = null;
             _thumbHighlightPage = -1;
+            ReleaseMlCaches();
         }
 
         UpdateStatus();
         UpdateWindowTitle();
+    }
+
+    /// <summary>
+    /// 最后一个标签关闭后没有任何页面会用到 OCR/离线翻译引擎：释放约 300 MB 的 OCR 模型
+    /// 与每个方向约 570 MB 的 ONNX 翻译 session。翻译若仍在跑，由服务内部延迟到结束再释放。
+    /// </summary>
+    private void ReleaseMlCaches()
+    {
+        App.Log("last tab closed: releasing ML engines");
+        _translation?.ReleaseOffline();
+        _ = Task.Run(() =>
+        {
+            OcrEngine.Shared.Release();
+            // OCR 的模型权重是托管数组（Sdcb 的 Model.Dispose 是空实现），释放引用后
+            // 不主动回收的话 LOH 会一直占着约 300 MB，看起来像没释放。
+            TrimManagedMemory();
+            App.Log($"ocr engine released loaded={OcrEngine.Shared.IsLoaded} " +
+                $"managed={GC.GetTotalMemory(true) / 1024 / 1024}MB " +
+                $"committed={GC.GetGCMemoryInfo().TotalCommittedBytes / 1024 / 1024}MB");
+        });
+    }
+
+    private static void TrimManagedMemory()
+    {
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
     }
 
     private async Task<bool> EnsureXamlRootAsync()
@@ -1237,6 +1288,7 @@ public sealed partial class MainWindow : Window
     {
         _cacheStatusTimer?.Stop();
         _fileWatchTimer?.Stop();
+        _ocrIdleTimer?.Stop();
         foreach (object item in Tabs.TabItems)
         {
             if (item is TabViewItem tab)

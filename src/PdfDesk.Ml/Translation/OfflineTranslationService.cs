@@ -16,6 +16,8 @@ public sealed class OfflineTranslationService : IOfflineTranslation, IDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _engineLock = new();
     private readonly Dictionary<OfflineDirection, MarianTranslator> _engines = [];
+    private int _activeTranslations;
+    private int _releaseRequested;
 
     public OfflineTranslationService(string root)
     {
@@ -26,6 +28,26 @@ public sealed class OfflineTranslationService : IOfflineTranslation, IDisposable
         => OfflineTranslationManifest.IsInstalled(_root, direction);
 
     public async Task<TranslateResult> TranslateAsync(OfflinePlan plan, CancellationToken cancellationToken)
+    {
+        // A release asked for while this translation is running (last tab closed) must not
+        // dispose the ONNX sessions mid-inference; it is applied when the count drops to 0.
+        Interlocked.Exchange(ref _releaseRequested, 0);
+        Interlocked.Increment(ref _activeTranslations);
+        try
+        {
+            return await TranslateCoreAsync(plan, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (Interlocked.Decrement(ref _activeTranslations) == 0
+                && Volatile.Read(ref _releaseRequested) != 0)
+            {
+                DisposeEngines();
+            }
+        }
+    }
+
+    private async Task<TranslateResult> TranslateCoreAsync(OfflinePlan plan, CancellationToken cancellationToken)
     {
         try
         {
@@ -103,8 +125,20 @@ public sealed class OfflineTranslationService : IOfflineTranslation, IDisposable
         }
     }
 
-    /// <summary>释放已加载的模型（删除离线包之前必须调用，否则 Windows 会锁住目录）</summary>
+    /// <summary>
+    /// 释放已加载的模型（删除离线包或关闭最后一个标签时调用）。
+    /// 若有翻译正在进行，延迟到该次翻译结束再释放，避免 Dispose 掉正在 Run 的 ONNX session。
+    /// </summary>
     public void Release()
+    {
+        Interlocked.Exchange(ref _releaseRequested, 1);
+        if (Volatile.Read(ref _activeTranslations) == 0)
+        {
+            DisposeEngines();
+        }
+    }
+
+    private void DisposeEngines()
     {
         lock (_engineLock)
         {
