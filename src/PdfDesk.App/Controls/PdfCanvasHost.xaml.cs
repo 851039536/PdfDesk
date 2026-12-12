@@ -74,6 +74,7 @@ public sealed partial class PdfCanvasHost : UserControl
     private double? _pendingScrollOffset;
     private int _pendingPage = -1;
     private double? _pendingViewOffset;
+    private double? _pendingViewX;
     private bool _pendingViewAnimated;
     private double _lastDpi;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _restoreTimer;
@@ -229,16 +230,23 @@ public sealed partial class PdfCanvasHost : UserControl
         // taller/shorter than the extent the ScrollViewer still reports for a few frames.
         // ChangeView clamps to the current extent, so apply those targets here once the
         // layout has produced enough scrollable height (same guard as restoring a position).
-        if (_pendingViewOffset is double viewOffset)
+        if (_pendingViewOffset is double || _pendingViewX is double)
         {
-            if (viewOffset > 0.5 && Scroller.ScrollableHeight + 1 < viewOffset)
+            bool yWaiting = _pendingViewOffset is double viewY
+                && viewY > 0.5 && Scroller.ScrollableHeight + 1 < viewY;
+            bool xWaiting = _pendingViewX is double viewX
+                && viewX > 0.5 && Scroller.ScrollableWidth + 1 < viewX;
+            if (yWaiting || xWaiting)
             {
                 waiting = true;
             }
             else
             {
+                double? targetX = _pendingViewX;
+                double? targetY = _pendingViewOffset;
                 StopWheelAnimation();
-                Scroller.ChangeView(null, viewOffset, null, disableAnimation: !_pendingViewAnimated);
+                Scroller.ChangeView(targetX, targetY, null, disableAnimation: !_pendingViewAnimated);
+                _pendingViewX = null;
                 _pendingViewOffset = null;
             }
         }
@@ -274,17 +282,39 @@ public sealed partial class PdfCanvasHost : UserControl
     /// </summary>
     private void ChangeOffsetWhenReady(double offset, bool animated)
     {
-        if (offset > 0.5 && Scroller.ScrollableHeight + 1 < offset)
+        ChangeViewWhenReady(null, offset, animated);
+    }
+
+    /// <summary>
+    /// Applies a horizontal/vertical offset once the ScrollViewer's extent can hold it.
+    /// Changing the extent (zoom, rotation) is asynchronous; calling
+    /// <see cref="ScrollViewer.ChangeView"/> in the same turn clamps the offset to the old
+    /// extent and silently drops the user several pages away from where they were reading.
+    /// </summary>
+    private void ChangeViewWhenReady(double? horizontal, double? vertical, bool animated)
+    {
+        bool xWaiting = horizontal is double x && x > 0.5 && Scroller.ScrollableWidth + 1 < x;
+        bool yWaiting = vertical is double y && y > 0.5 && Scroller.ScrollableHeight + 1 < y;
+        if (xWaiting || yWaiting)
         {
             StopWheelAnimation();
-            _pendingViewOffset = offset;
+            if (horizontal is double pendingX)
+            {
+                _pendingViewX = pendingX;
+            }
+
+            if (vertical is double pendingY)
+            {
+                _pendingViewOffset = pendingY;
+            }
+
             _pendingViewAnimated = animated;
             EnsureRestoreTimer();
             return;
         }
 
         StopWheelAnimation();
-        Scroller.ChangeView(null, offset, null, disableAnimation: !animated);
+        Scroller.ChangeView(horizontal, vertical, null, disableAnimation: !animated);
     }
 
     public void SetDark(bool dark)
@@ -344,6 +374,7 @@ public sealed partial class PdfCanvasHost : UserControl
 
         (double width, _) = GetCurrentPageDisplaySize();
         ApplyZoomAtCenter(ZoomMath.FitWidth(Canvas.ActualWidth, width));
+        CenterCurrentPageHorizontally();
     }
 
     public void FitPage()
@@ -355,6 +386,38 @@ public sealed partial class PdfCanvasHost : UserControl
 
         (double width, double height) = GetCurrentPageDisplaySize();
         ApplyZoomAtCenter(ZoomMath.FitPage(Canvas.ActualWidth, Canvas.ActualHeight, width, height));
+        ShowCurrentPageFully();
+    }
+
+    /// <summary>
+    /// Pages are centred inside the widest page of the document. In a document that mixes
+    /// portrait and landscape pages, "fit width" can therefore leave the current (narrower)
+    /// page partly outside the viewport; scroll horizontally so the whole page is visible.
+    /// </summary>
+    private void CenterCurrentPageHorizontally()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        PageRect rect = _viewModel.Layout.GetPageRect(Math.Clamp(_viewModel.CurrentPage, 0, _viewModel.PageCount - 1));
+        double target = rect.Left + rect.Width / 2 - Canvas.ActualWidth / 2;
+        double max = Math.Max(0, _viewModel.Layout.ContentWidth - Canvas.ActualWidth);
+        ChangeViewWhenReady(Math.Clamp(target, 0, max), null, animated: false);
+    }
+
+    private void ShowCurrentPageFully()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        PageRect rect = _viewModel.Layout.GetPageRect(Math.Clamp(_viewModel.CurrentPage, 0, _viewModel.PageCount - 1));
+        double targetX = rect.Left + rect.Width / 2 - Canvas.ActualWidth / 2;
+        double maxX = Math.Max(0, _viewModel.Layout.ContentWidth - Canvas.ActualWidth);
+        ChangeViewWhenReady(Math.Clamp(targetX, 0, maxX), Math.Max(0, rect.Top - 8), animated: false);
     }
 
     /// <summary>

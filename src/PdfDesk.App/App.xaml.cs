@@ -141,6 +141,7 @@ public partial class App : Application
             string? file = args.Data is ILaunchActivatedEventArgs launch
                 ? CommandLineFile.FindPdfPath(launch.Arguments)
                 : null;
+            Log(file is null ? "second instance: no pdf in activation" : "second instance: file forwarded");
             if (file is not null)
             {
                 _ = window.OpenFileAsync(file);
